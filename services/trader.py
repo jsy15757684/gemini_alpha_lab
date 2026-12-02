@@ -392,7 +392,7 @@ class TradingBot:
                     # 먼저 돌지 않으면 영영 정산되지 않는다.
                     # 걸어 둔 지정가 매도 — 체결 확인 · 마감 뒤 정리 · 장 시작 때 걸기.
                     # LOC 정산보다 먼저 (마감 동시호가에 둘 다 붙었으면 매도를 먼저 적는다).
-                    if self.mode == "LIVE" and self._excel():
+                    if self._resting_sell():
                         try:
                             self._excel_sell_tick()
                         except Exception as e:
@@ -439,19 +439,11 @@ class TradingBot:
                         except Exception as e:
                             logger.warning(f"[{self.bot_id}] 매크로 국면 조회 실패: {e}")
 
-                    target_tp = self.params.targetProfitPct
-                    # 매크로 기어 목표 익절률 반영
-                    if self.params.useMacroGear and self.last_macro_regime:
-                        rec_tp = self.last_macro_regime.get("recommendedTargetProfitPct")
-                        if rec_tp:
-                            target_tp = float(rec_tp)
-
-                    if self._excel():
-                        target_tp = self.params.targetProfitPct     # 엑셀: 목표 고정 (기어를 쓰지 않는다)
+                    target_tp = self._target_tp()       # 엑셀은 고정 · 그 외는 매크로 기어 국면 목표
 
                     # 1) 목표 익절선 도달 시 즉시 전량 익절
-                    #    (엑셀 방식 실계좌는 지정가 매도가 걸려 있으면 그 주문이 판다 — 두 번 팔지 않는다)
-                    if self.pos.open and not (self.mode == "LIVE" and self._excel() and self.sell_order):
+                    #    (실계좌 LOC 방식은 지정가 매도가 걸려 있으면 그 주문이 판다 — 두 번 팔지 않는다)
+                    if self.pos.open and not (self._resting_sell() and self.sell_order):
                         pnl_pct = (price - self.pos.entryPrice) / self.pos.entryPrice * 100.0
                         if pnl_pct >= target_tp:
                             ai_note = f" (가변목표 +{target_tp:.1f}%)" if self.params.useMacroGear else ""
@@ -466,8 +458,9 @@ class TradingBot:
                             if self._us_daily():
                                 self.buy_session = self._ny_date()   # 익절한 날은 새 회차를 시작하지 않는다
                                 self._persist()
-                            if self._excel():
-                                # LOC 방식은 buy_session 이 아니라 loc_session 을 본다 — 익절한 날 첫 매수 LOC 를 다시 걸지 않게
+                            if self._loc_mode():
+                                # LOC 방식은 buy_session 이 아니라 loc_session 을 본다 — 익절한 날 첫 매수 LOC 를 다시 걸지 않게.
+                                # 반반 LOC 에는 빠져 있어 2026-12-01 TQQQ 가 익절 18초 뒤 같은 날 새 1회차 LOC 를 걸었다
                                 from services import market_schedule as _ms
                                 self.loc_session = _ms.loc_window()["sessionDate"]
                                 self._persist()
@@ -850,6 +843,24 @@ class TradingBot:
         """무매법 엑셀 방식 (locMode='excel') — 나무증권 미국 ETF 전용."""
         return self.broker == "namuh" and self.params.locMode == "excel"
 
+    def _loc_mode(self) -> bool:
+        """하루 한 번 LOC 로 사는 방식 (원전 반반 · 엑셀) — 거래일 단위로 움직인다."""
+        return self.broker == "namuh" and self.params.locMode in ("half_half", "excel")
+
+    def _resting_sell(self) -> bool:
+        """익절 지정가 매도를 장 시작 때 걸어 둔다 — 실계좌 LOC 방식 (2026-12-02 반반 LOC 로 넓혔다)."""
+        return self.mode == "LIVE" and self._loc_mode()
+
+    def _target_tp(self) -> float:
+        """지금 익절 목표(%). 엑셀은 고정, 그 외는 매크로 기어가 켜져 있으면 국면 목표."""
+        if self._excel():
+            return self.params.targetProfitPct
+        if self.params.useMacroGear and self.last_macro_regime:
+            rec = self.last_macro_regime.get("recommendedTargetProfitPct")
+            if rec:
+                return float(rec)
+        return self.params.targetProfitPct
+
     def _excel_targets(self, price: float) -> Dict[str, Any]:
         """오늘 낼 LOC 들 — services.muma_sheet.order_plan(엑셀 수식 그대로)을 쓴다.
 
@@ -990,8 +1001,8 @@ class TradingBot:
             return
         # 지난 세션 LOC 가 아직 정산 전이면 장부(수량 · 현금 · 회차)가 옛것이다 — 정산을 기다린다
         stale = any(o.get("session") != win["sessionDate"] for o in self.pending_orders)
-        if (self.pos.open and win.get("in") and not stale and self._quarter_checked != win["sessionDate"]
-                and not self.order_hold and not self._stop_requested):
+        if (self._excel() and self.pos.open and win.get("in") and not stale
+                and self._quarter_checked != win["sessionDate"] and not self.order_hold and not self._stop_requested):
             # 쿼터손절은 지정가 매도 · 매수 LOC 보다 먼저 — 매도를 걸면 주식이 묶이고,
             # 매수 LOC 가 걸려 있으면 그보다 싼 매도는 거부된다 (24174)
             if self.quarter_session != win["sessionDate"]:
@@ -1000,7 +1011,8 @@ class TradingBot:
         if (self.pos.open and win.get("in") and not stale and self.sell_session != win["sessionDate"]
                 and not self.order_hold and not self._stop_requested and now >= self._sell_retry_after
                 and int(self.pos.units) >= 1):
-            limit = round(self.pos.entryPrice * (1 + self.params.targetProfitPct / 100.0), 2)
+            tp = self._target_tp()
+            limit = round(self.pos.entryPrice * (1 + tp / 100.0), 2)
             units = int(self.pos.units)
             self.sell_session = win["sessionDate"]
             try:
@@ -1020,7 +1032,7 @@ class TradingBot:
             self.sell_order = {"orderId": res.get("orderId"), "units": float(units), "limit": limit,
                                "session": win["sessionDate"], "booked": 0.0}
             self._sell_check_at = now + SELL_CHECK_NEAR_SEC
-            self.log("ORDER", f"지정가 매도 접수 평단 ${self.pos.entryPrice:,.2f} × {1 + self.params.targetProfitPct / 100.0:g} "
+            self.log("ORDER", f"지정가 매도 접수 평단 ${self.pos.entryPrice:,.2f} × {1 + tp / 100.0:g} "
                               f"= ${limit:,.2f} × {units}주 (주문번호 {res.get('orderId')}) — 오늘 장 동안 유효")
             self._persist()
 
@@ -1245,6 +1257,11 @@ class TradingBot:
 
         placed = []
         rejected = []
+        if self.sell_order and float(self.sell_order.get("limit") or 0) > 0:
+            # 나무증권은 같은 종목에 걸린 내 매도보다 비싼 매수를 받지 않는다 (24174) — 매도가 바로 아래로
+            cap = round(float(self.sell_order["limit"]) - 0.01, 2)
+            for t in targets:
+                t["limit"] = min(t["limit"], cap)
         for t in targets:
             try:
                 res = self._nh_buy(
@@ -1842,6 +1859,12 @@ class TradingBot:
     @_order_locked(buy=False)
     def _exit_quarter(self, price: float, reason: str):
         """라오어 무한매수 소진 시 25% 쿼터 매도 방어 (미국 주식은 정수 1주 단위)."""
+        # 걸어 둔 지정가 매도가 주식을 묶고 있으면 쿼터 매도가 거부된다 — 먼저 거둬들인다
+        if self.mode == "LIVE" and self.sell_order:
+            if not self._withdraw_sell_order(f"쿼터 매도: {reason}"):
+                return
+            if not self.pos.open:
+                return
         cut_ratio = self.params.quarterCutPct / 100.0
         if self.currency == "USD":
             units_to_sell = float(max(1, int(round(self.pos.units * cut_ratio))))

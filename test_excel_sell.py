@@ -283,6 +283,59 @@ pp2._place_excel_orders(82.0, "2026-10-13")          # 종가가 판 가격보�
 check("모의 봇: 2주 팔고 같은 날 2주 다시 사 평단 하락 · 회차 그대로", pp2.pos.units == 20.0 and pp2.pos.entryPrice < 103.83
       and pp2.pos.turn == 40, f"평단 ${pp2.pos.entryPrice:,.2f} · T={pp2.pos.turn}")
 
+print("── 원전 반반 LOC(V1 · V4) 에도 지정가 매도 · 익절한 날 재진입 금지 (2026-12-02) ──")
+WIN.update(sessionDate="2026-12-02", pastClose=False, **{"in": True})
+
+
+def hh_bot(fa, version="v4", gear=True):
+    p = strategy.StrategyParams.from_dict({"strategyType": "raoer_infinite", "raoerVersion": version,
+                                           "locMode": "half_half", "targetProfitPct": 10.0, "feePct": 0.0,
+                                           "useMacroGear": gear})
+    b = trader.TradingBot(bot_id=f"h-{time.time()}", coin="TQQQ", interval="1d", mode="LIVE",
+                          capital_krw=4000.0, params=p, namuh_account=fa, broker="namuh")
+    b._persist = lambda: None
+    b.pos.units, b.pos.entryPrice, b.pos.turn, b.pos.totalInvested, b.cash = 15.0, 46.91, 8, 703.65, 3296.35
+    b.last_price = 48.0
+    return b
+
+
+fh = FakeAcct(qty=15.0)
+hb = hh_bot(fh)
+hb.last_macro_regime = {"recommendedTargetProfitPct": 12.0}
+check("반반 LOC 실계좌 봇도 지정가 매도를 건다 (예전: 엑셀 방식만)", hb._resting_sell() and not hb._excel(), "")
+tick(hb)
+check("익절 지정가 = 평단 × (1 + 매크로 기어 목표 12%) · 보유 전부", fh.calls and fh.calls[0][:4] == ("sell", 15, namuh.ORD_LIMIT, round(46.91 * 1.12, 2))
+      and fh.calls[0][4] is False, f"{fh.calls[:1]}")
+hb2 = hh_bot(FakeAcct(qty=15.0), gear=False)
+check("기어를 끄면 설정 목표(10%)", hb2._target_tp() == 10.0, "")
+check("모의 봇은 걸지 않는다 (시세를 보며 판다)", not hh_bot(FakeAcct(), gear=False).__class__(
+      bot_id="p", coin="TQQQ", interval="1d", mode="PAPER", capital_krw=4000.0,
+      params=strategy.StrategyParams.from_dict({"strategyType": "raoer_infinite", "locMode": "half_half"}),
+      broker="namuh")._resting_sell(), "")
+hb.sell_order["limit"] = 50.0                          # 매수 LOC 상한을 매도가 아래로 누르는지 보려고 낮춘다
+hb._loc_retry_after = 0
+_tg = [{"leg": "평단", "units": 2, "limit": 46.91}, {"leg": "평단+5%", "units": 2, "limit": 52.0}]
+hb._loc_targets = lambda price, budget: [dict(x) for x in _tg]
+hb._place_loc_orders(48.0, 200.0, "2026-12-02", "시험")
+check("매수 LOC 상한은 걸어 둔 매도가 바로 아래로 (나무증권 24174)", [o["limit"] for o in hb.pending_orders] == [46.91, 49.99],
+      f"{[o['limit'] for o in hb.pending_orders]}")
+fh.fills = {hb.sell_order["orderId"]: {"qty": 15.0, "price": 52.6, "canceled": 0.0}}
+hb.pending_orders = []
+hb._check_sell_fill(final=False)
+check("지정가에 다 팔리면 익절 · 그날은 새 1회차 LOC 를 걸지 않는다 (12/01: 익절 18초 뒤 재진입)",
+      not hb.pos.open and hb.loc_session == "2026-12-02", f"loc_session={hb.loc_session}")
+src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "services", "trader.py"), encoding="utf-8").read()
+check("시세로 익절하는 길도 반반 LOC 에서 그날 재진입을 막는다", "if self._loc_mode():\n                                # LOC 방식은 buy_session" in src, "")
+fq2 = FakeAcct(qty=40.0)
+hq = hh_bot(fq2)
+hq.pos.units, hq.pos.turn = 40.0, 40
+tick(hq)
+hq._exit_quarter(45.0, "40회 소진")
+kinds = [(c[0], c[1]) for c in fq2.calls if c[0] in ("sell", "cancel")]
+check("쿼터 매도 전에 걸어 둔 지정가 매도를 먼저 거둬들인다 (주식이 묶여 있으면 거부된다)",
+      kinds[:3] == [("sell", 40), ("cancel", "S1"), ("sell", 10)] and hq.pos.units == 30.0, f"{kinds}")
+WIN.update(sessionDate="2026-10-13")
+
 print("── 나무증권 주문 (가짜 통신) ──")
 import requests                                       # noqa: E402
 namuh._NH_MIN_INTERVAL = 0.0
