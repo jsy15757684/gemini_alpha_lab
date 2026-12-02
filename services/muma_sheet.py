@@ -20,6 +20,7 @@
 """
 
 import math
+from datetime import date, datetime
 from typing import Any, Dict, List, Optional
 
 BIG_LOC_MULT = 1.15        # 엑셀 '1.15증가 LOC'
@@ -169,6 +170,88 @@ def realized_by_month(trades: List[Dict[str, Any]]) -> Dict[str, Any]:
                      for k, v in sorted(table.items())]}
 
 
+def _day(t: Dict[str, Any]) -> Optional[date]:
+    try:
+        return datetime.strptime(str(t.get("time") or "")[:10], "%Y-%m-%d").date()
+    except ValueError:
+        return None
+
+
+def cycles(trades: List[Dict[str, Any]], bots: Optional[List[Dict[str, Any]]] = None,
+           today: Optional[date] = None) -> List[Dict[str, Any]]:
+    """사이클별 성과 — 봇마다 첫 매수부터 전량 매도(SELL)까지를 한 사이클로 묶는다.
+
+    걸린 날짜 · 매수 횟수 · 쿼터 매도 횟수 · 최대 투입금(원가 기준 최고치) · 실현손익 ·
+    수익률(실현손익 ÷ 최대 투입금). 진행 중인 사이클은 돌고 있는 봇에 대해서만 보여 주고
+    평가손익을 함께 적는다. 체결 일지에 없는 물량을 이어받은 봇(예전 봇에서 옮겨 온 경우)은
+    최대 투입금을 매도 원가로 보정하고 inherited 로 표시한다.
+    """
+    today = today or date.today()
+    live = {b.get("botId"): b for b in (bots or []) if b.get("currency") == "USD"}
+    by_bot: Dict[str, List[Dict[str, Any]]] = {}
+    for t in trades:
+        if t.get("currency") != "USD" and t.get("broker") != "namuh":
+            continue
+        by_bot.setdefault(t.get("botId") or t.get("coin") or "?", []).append(t)
+
+    out: List[Dict[str, Any]] = []
+    for bot_id, rows in by_bot.items():
+        rows.sort(key=lambda t: t.get("time") or "")
+        cur = None
+        for t in rows:
+            act = str(t.get("action") or "")
+            qty = float(t.get("units") or 0)
+            amt = float(t.get("amountKrw") or 0) or float(t.get("price") or 0) * qty
+            if cur is None:
+                cur = {"botId": bot_id, "ticker": t.get("coin"), "start": str(t.get("time") or "")[:10],
+                       "end": None, "buys": 0, "quarters": 0, "shares": 0.0, "cost": 0.0,
+                       "maxInvested": 0.0, "pnl": 0.0, "inherited": False}
+            if act in BUY_ACTIONS:
+                if qty <= 0:
+                    continue
+                cur["buys"] += 1
+                cur["shares"] += qty
+                cur["cost"] += amt
+            elif act.startswith("SELL"):
+                pnl = float(t.get("pnlKrw") or 0)
+                sold_cost = amt - pnl                       # 매도 원가 = 매도금 - 실현손익
+                if qty > cur["shares"] + 1e-6:
+                    cur["inherited"] = True
+                    cur["maxInvested"] = max(cur["maxInvested"], sold_cost)
+                cur["pnl"] += pnl
+                if act == "SELL":
+                    cur["maxInvested"] = max(cur["maxInvested"], sold_cost)
+                    cur["end"] = str(t.get("time") or "")[:10]
+                    out.append(cur)
+                    cur = None
+                    continue
+                cur["quarters"] += 1
+                if cur["shares"] > 0:
+                    cur["cost"] -= cur["cost"] * min(1.0, qty / cur["shares"])
+                cur["shares"] = max(0.0, cur["shares"] - qty)
+            cur["maxInvested"] = max(cur["maxInvested"], cur["cost"])
+        if cur is not None and bot_id in live:
+            b = live[bot_id]
+            units, price = float(b.get("units") or 0), float(b.get("currentPrice") or 0)
+            invested = float(b.get("investedKrw") or 0)
+            cur["maxInvested"] = max(cur["maxInvested"], invested)
+            cur["unrealized"] = round(units * price - invested, 2) if units > 0 else 0.0
+            out.append(cur)
+
+    res = []
+    for c in out:
+        d0, d1 = _day({"time": c["start"]}), _day({"time": c["end"] or ""}) or today
+        mx = c["maxInvested"]
+        res.append({"botId": c["botId"], "ticker": c["ticker"], "start": c["start"], "end": c["end"],
+                    "open": c["end"] is None, "days": (d1 - d0).days + 1 if d0 else None,
+                    "buys": c["buys"], "quarters": c["quarters"], "maxInvested": round(mx, 2),
+                    "pnl": round(c["pnl"], 2), "unrealized": c.get("unrealized"),
+                    "returnPct": round(c["pnl"] / mx * 100, 2) if mx > 0 else None,
+                    "inherited": c["inherited"]})
+    res.sort(key=lambda c: (c["open"], c["end"] or "", c["start"]), reverse=True)
+    return res
+
+
 def build(bots: List[Dict[str, Any]], trades_by_bot: Dict[str, List[Dict[str, Any]]],
           holdings: Optional[Dict[str, Dict[str, Any]]] = None,
           all_trades: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
@@ -228,4 +311,5 @@ def build(bots: List[Dict[str, Any]], trades_by_bot: Dict[str, List[Dict[str, An
                "pnlPct": round((tot_val - tot_inv) / tot_inv * 100, 2) if tot_inv else 0.0}
     return {"rows": out, "summary": summary,
             "realized": realized_by_month(all_trades or []),
+            "cycles": cycles(all_trades or [], bots),
             "accountChecked": holdings is not None}

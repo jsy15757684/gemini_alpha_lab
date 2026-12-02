@@ -743,6 +743,26 @@ function renderMumaRealized(rz) {
     <tbody>${body}</tbody></table></div>`;
 }
 
+function renderMumaCycles(list) {
+  if (!list || !list.length) return $("mumaCycles").innerHTML = `<div class="empty">아직 끝난 사이클이 없습니다.</div>`;
+  const body = list.map(c => {
+    const period = `${escapeHtml(c.start || "?")} → ${c.open ? "<b>진행 중</b>" : escapeHtml(c.end)}`;
+    const pnl = c.open ? `${usd(c.pnl)}${c.unrealized != null ? ` <span class="muted small">(평가 ${usd(c.unrealized)})</span>` : ""}` : usd(c.pnl);
+    const ret = c.open || c.returnPct == null ? "-" : `${c.returnPct.toFixed(2)}%`;
+    return `<tr><td><b>${escapeHtml(c.ticker || "?")}</b></td><td>${period}</td><td>${c.days ?? "-"}일</td>
+      <td>${c.buys}${c.quarters ? ` <span class="muted small">· 쿼터 ${c.quarters}</span>` : ""}</td>
+      <td>${usd(c.maxInvested)}${c.inherited ? ` <span class="muted small" title="체결 일지에 없는 물량을 이어받은 사이클 — 매도 원가로 보정">*</span>` : ""}</td>
+      <td class="${cls(c.pnl)}">${pnl}</td><td class="${c.open ? "" : cls(c.pnl)}">${ret}</td></tr>`;
+  }).join("");
+  const done = list.filter(c => !c.open);
+  const sum = done.reduce((a, c) => a + c.pnl, 0);
+  const avgDays = done.length ? Math.round(done.reduce((a, c) => a + (c.days || 0), 0) / done.length) : 0;
+  $("mumaCycles").innerHTML = `<div class="tbl-wrap"><table>
+    <thead><tr><th>종목</th><th>기간</th><th>걸린 날</th><th>매수 횟수</th><th>최대 투입금</th><th>실현손익</th><th>수익률</th></tr></thead>
+    <tbody>${body}${done.length ? `<tr class="muma-sum"><td colspan="2">끝난 사이클 ${done.length}개</td><td>평균 ${avgDays}일</td><td></td><td></td>
+      <td class="${cls(sum)}"><b>${usd(sum)}</b></td><td></td></tr>` : ""}</tbody></table></div>`;
+}
+
 async function loadMuma() {
   try {
     const data = await api("/api/muma/table");
@@ -752,6 +772,7 @@ async function loadMuma() {
       d.open ? mumaOpen.add(d.dataset.bot) : mumaOpen.delete(d.dataset.bot);
     }));
     renderMumaRealized(data.realized);
+    renderMumaCycles(data.cycles);
     const warn = data.accountError ? `증권사 잔고를 받지 못해 잔고검증을 비웠습니다: ${data.accountError}`
       : (data.rows.some(r => r.verify && !r.verify.qtyOk)
         ? "봇 장부와 계좌 수량이 다른 종목이 있습니다. 계좌에 봇 몫이 아닌 물량이 섞여 있으면 그럴 수 있습니다." : "");

@@ -150,6 +150,31 @@ check("-20% 이하면 스플릿법 Y · 30회 이상이면 5%매도",
 none = m.build([{**bot, "units": 0, "entryPrice": 0, "turn": 0, "investedKrw": 0}], {}, None, [])["rows"][0]
 check("보유가 없으면 플래그를 세우지 않는다", not none["splitFlag"] and none["pnl"] == 0, "")
 
+print("── 사이클별 성과 ──")
+from datetime import date as _date
+def _t(time, act, qty, px, pnl=0.0, bot="T1", coin="TQQQ"):
+    amt = qty * px
+    return {"botId": bot, "coin": coin, "currency": "USD", "broker": "namuh", "action": act,
+            "time": time, "units": qty, "price": px, "amountKrw": amt, "pnlKrw": pnl}
+log = [_t("2026-11-02 06:05:00", "BUY_CHUNK", 2, 50.0), _t("2026-11-03 06:05:00", "BUY_CHUNK", 2, 45.0),
+       _t("2026-11-05 06:05:00", "SELL_QUARTER", 1, 44.0, pnl=-3.5),
+       _t("2026-11-10 23:40:00", "SELL", 3, 55.0, pnl=165 - 71.25),
+       _t("2026-11-11 06:05:00", "BUY_CHUNK", 1, 54.0)]
+cy = m.cycles(log, [{"botId": "T1", "currency": "USD", "units": 1, "currentPrice": 56.0, "investedKrw": 54.0}],
+              today=_date(2026, 11, 12))
+done = [c for c in cy if not c["open"]][0]
+check("끝난 사이클: 11/02→11/10 · 9일 · 매수 2 · 쿼터 1",
+      (done["start"], done["end"], done["days"], done["buys"], done["quarters"]) == ("2026-11-02", "2026-11-10", 9, 2, 1), f"{done}")
+check("최대 투입금 = 원가 최고치 190 · 손익은 쿼터 포함 90.25 · 수익률 47.5%",
+      done["maxInvested"] == 190.0 and done["pnl"] == 90.25 and done["returnPct"] == 47.5, f"{done}")
+op = [c for c in cy if c["open"]]
+check("돌고 있는 봇의 진행 중 사이클은 평가손익과 함께 맨 위", cy[0]["open"] and op[0]["unrealized"] == 2.0 and op[0]["days"] == 2, f"{op}")
+check("지운 봇의 끝나지 않은 사이클은 보이지 않는다", len(m.cycles(log, [])) == 1, "")
+inh = m.cycles([_t("2026-11-02 06:05:00", "BUY_CHUNK", 1, 50.0), _t("2026-11-04 06:05:00", "SELL", 4, 55.0, pnl=20.0)], [])[0]
+check("일지에 없는 물량을 이어받으면 매도 원가(200)로 최대 투입금을 보정 · 표시",
+      inh["inherited"] and inh["maxInvested"] == 200.0 and inh["returnPct"] == 10.0, f"{inh}")
+check("build 결과에 cycles 가 들어간다", "cycles" in m.build([], {}, None, log), "")
+
 print()
 print(f"통과 {len(PASS)} · 실패 {len(FAIL)}")
 sys.exit(1 if FAIL else 0)

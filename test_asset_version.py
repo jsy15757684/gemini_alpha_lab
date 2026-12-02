@@ -19,7 +19,7 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 
 # {자산 경로: (index.html 에 적힌 버전, 그 버전일 때의 내용 sha256)}
 EXPECTED = {
-    "static/js/app.js":    ("6.0.1", "67faa383dcbf37f20cd6db5e939c00ad"),
+    "static/js/app.js":    ("6.1.0", "4971172a84d209e57c5ab8bf988e24c4"),
     "static/css/style.css": ("5.4.0", "dece28c1ab4856a64a948efc17dd7baa"),
 }
 
