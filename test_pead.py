@@ -18,7 +18,6 @@ _SANDBOX = tempfile.mkdtemp(prefix="pead-test-")
 os.environ["APP_SKIP_DOTENV"] = "1"
 os.environ["APP_ACCESS_PASSWORD"] = "pead-test-password-12345"
 os.environ["APP_SPREAD_RECORDER"] = "0"
-os.environ["APP_SCALPER"] = "0"
 os.environ["APP_PEAD"] = "0"
 
 from services import botstore, tradelog  # noqa: E402

@@ -1,6 +1,6 @@
 """국내 주식 [기준 이평선(기본 60일 수급선) 추세 방패 + PEAD 실적 모멘텀 + 외인·기관 수급] 스윙 엔진 (모의 전용).
 
-**실주문은 없다.** 실계좌 봇(bots.json)이나 단타 스캘퍼(scalper.json)와 완전히 분리된
+**실주문은 없다.** 실계좌 봇(bots.json)과 완전히 분리된
 별도 장부(data/pead.json)에만 가상 포지션과 파킹 이자를 기록한다.
 
 전략 4단계 (한국 시장 맞춤형 하이브리드 설계)
@@ -38,10 +38,53 @@ import requests
 
 from services import botstore, krx, krx_master
 from services.namuh import NamuhError
-from services.scalper import net_pct, walk_buy, walk_sell
 
 logger = logging.getLogger(__name__)
 KST = ZoneInfo("Asia/Seoul")
+
+
+# ── 호가 계산 (예전 국내 스캘퍼에서 옮겨 왔다) ──
+
+def net_pct(entry: float, price: float, cost_pct: float) -> float:
+    return (price - entry) / entry * 100.0 - cost_pct
+
+
+def walk_buy(q: Dict[str, Any], budget: float) -> Optional[tuple]:
+    """매도호가를 1단계부터 먹어 내려가며 budget 으로 살 수 있는 (수량, 평균 체결가). 10단계로 못 채우면 None.
+
+    호가 잔량이 없으면(옛 응답 · 시험) 매도1호가 한 가격으로 계산한다.
+    """
+    levels = q.get("asks") or []
+    if not levels:
+        px = q.get("ask") or q["price"]
+        qty = int(budget // px)
+        return (qty, float(px)) if qty > 0 else None
+    qty = cost = 0
+    for px, size in levels:
+        take = min(size, int((budget - cost) // px))
+        qty, cost = qty + take, cost + take * px
+        if take < size:                     # 이 단계에서 예산이 끝났다
+            break
+    else:
+        if budget - cost >= levels[-1][0]:  # 10단계를 다 먹고도 예산이 남았다 — 호가가 너무 얇다
+            return None
+    return (qty, cost / qty) if qty > 0 else None
+
+
+def walk_sell(q: Dict[str, Any], qty: int) -> float:
+    """매수호가를 먹어 내려가며 qty 를 팔 때의 평균 체결가. 10단계로 모자라면 나머지는 마지막 단계 가격."""
+    levels = q.get("bids") or []
+    if not levels:
+        return float(q.get("bid") or q["price"])
+    left, got = qty, 0.0
+    for px, size in levels:
+        take = min(size, left)
+        got, left = got + take * px, left - take
+        if left <= 0:
+            break
+    if left > 0:
+        got += left * levels[-1][0]
+    return got / qty
 
 SCAN_AT = (15, 10, 0)         # 정규장 마감 직전(15:10) 일봉 윤곽·거래량·잠정수급 확인
 CLOSE_CHECK_AT = (15, 18, 0)  # 15:18 자동모드 진입 및 20일선 종가 이탈 청산 점검

@@ -50,7 +50,6 @@
   <nav class="tabs" id="tabs">
     <button class="tab active" data-panel="panel-bots">🔄 무한매수 봇</button>
     <button class="tab" data-panel="panel-muma">📋 무매법 표</button>
-    <button class="tab" data-panel="panel-scalper">🎯 국내 스캘퍼 (모의)</button>
     <button class="tab" data-panel="panel-pead">📈 국내 PEAD·60일선 (모의)</button>
     <button class="tab" data-panel="panel-trades">📜 매매 일지·수익</button>
     <button class="tab" data-panel="panel-account">연동 계정·설정</button>
@@ -359,59 +358,6 @@
 
 
     <!-- 무매법 표 (무매법.xlsx 를 봇 장부로) -->
-    <!-- 국내 장초반 스캘퍼 — 모의 전용 (주문 없음) -->
-    <section id="panel-scalper" class="panel hidden">
-      <div class="card">
-        <div class="card-head">
-          <div>
-            <h2 class="card-title">🎯 국내 장초반 스캘퍼 <span class="pill">모의 · 주문 없음</span></h2>
-            <p class="muted small">08:50 후보(코스피200 ∪ 코스닥150)를 훑고 08:57:50 동시호가 예상체결로 대장주를 고른 뒤,
-              <b>VWAP 눌림목 반등 · 09:05 개장 5분 고가(ORB) 돌파 · 매도벽 수급 불균형</b>으로 진입하고
-              <b>본전 보존선 · 불타기 · 15:15 대장주 추세 홀딩</b>으로 운용합니다.</p>
-          </div>
-          <div class="inline">
-            <label class="inline small" style="white-space:nowrap"><input type="checkbox" id="scalperEnabled"> 켜기</label>
-            <button class="btn btn-ghost btn-sm" id="refreshScalperBtn" style="white-space:nowrap">🔄 새로고침</button>
-          </div>
-        </div>
-        <div class="pead-regime-bar" style="margin:.4rem 0 .7rem">
-          <div class="inline small" style="flex-wrap:wrap;gap:.6rem">
-            <b>⚡ 핵심 진입 기법:</b>
-            <select class="input input-sm" id="scalperEntryMode">
-              <option value="ORB_5M">🚀 09:05 개장 5분 고가(ORB) 돌파 전용 (실측 최고 손익비 · 기본 권장)</option>
-              <option value="VWAP_ORB">📐 VWAP 눌림목(+0.3~0.85%) + 09:05 5분고가 돌파 (09:03 이전 진입 차단)</option>
-              <option value="VWAP_PULLBACK">🧲 주도주 VWAP 첫 눌림목 반등 전용 (09:03~ 지지 후 +0.3~0.85% 재돌파)</option>
-              <option value="HYBRID_PRO">🔥 복합 프로: VWAP 눌림목 + 09:05 5분고가 돌파 + 09:00 시초가 돌파</option>
-              <option value="OPEN_BREAK">⚡ 기존 09:00 시초가 +0.5% 단순 돌파</option>
-            </select>
-          </div>
-          <div class="inline small" style="flex-wrap:wrap;gap:.85rem">
-            <label class="inline" title="현재가 ≥ 당일 VWAP 이고 윗꼬리 비율 ≤ 45% 일 때만 진입"><input type="checkbox" class="scalper-skill" data-skill="vwapFilterOn"> ④ VWAP 정배열·윗꼬리 필터</label>
-            <label class="inline" title="매도 총잔량이 매수 총잔량의 2배 이상일 때만 진입 (대형주 역선택 방지를 위해 기본 해제)"><input type="checkbox" class="scalper-skill" data-skill="imbalanceOn"> ③ 호가 불균형 (매도벽 2배)</label>
-            <label class="inline" title="+1.0% 도달 또는 1차 익절 시 손절선을 수수료 포함 본전 위로 자동 격상"><input type="checkbox" class="scalper-skill" data-skill="breakevenOn"> ⑤ 본전 보존선 잠금 (+1.0%)</label>
-            <label class="inline" title="+1.5% 수익권에서 체결속도 2배 폭발 시 30% 추가 매수"><input type="checkbox" class="scalper-skill" data-skill="pyramidOn"> ⑥ 거래폭발 불타기 (+30%)</label>
-            <label class="inline" title="09:30 에 수익권 & VWAP 위인 강세 대장주는 15:15 까지 트레일링으로 추세 극대화"><input type="checkbox" class="scalper-skill" data-skill="trendHoldOn"> ⑦ 대장주 15:15 추세 홀딩</label>
-            <label class="inline" title="진입 후 정해 둔 시간 안에 목표 상승폭을 못 찍으면 조기 정리 (호가 스프레드 손실 방지를 위해 기본 해제)"><input type="checkbox" class="scalper-skill" data-skill="timeStopOn"> ② 타임컷</label>
-          </div>
-        </div>
-        <div id="scalperAlert"></div>
-        <div id="scalperSummary"></div>
-        <h3 class="card-title" style="margin-top:1rem">오늘</h3>
-        <div id="scalperToday"></div>
-        <h3 class="card-title" style="margin-top:1rem">가상 체결</h3>
-        <div id="scalperTrades"></div>
-        <h3 class="card-title" style="margin-top:1rem">그림자 기록 — 진입 신호 비교 <span class="muted small">(같은 날 · 같은 종목 · 같은 청산 규칙)</span></h3>
-        <div id="scalperShadow"></div>
-        <details style="margin-top:.4rem"><summary class="muted small">그림자 체결</summary><div id="scalperShadowTrades"></div></details>
-        <h3 class="card-title" style="margin-top:1rem">일별 결과</h3>
-        <div id="scalperDays"></div>
-        <details style="margin-top:1rem"><summary class="muted small">규칙 · 로그</summary>
-          <div id="scalperRules" class="muted small"></div>
-          <div id="scalperLogs" class="muted small" style="margin-top:.5rem"></div>
-        </details>
-      </div>
-    </section>
-
     <!-- 국내 60일 수급선 + PEAD 실적 모멘텀 스윙 — 모의 전용 (주문 없음) -->
     <section id="panel-pead" class="panel hidden">
       <div class="card">
@@ -594,6 +540,6 @@
   </footer>
 </div>
 
-<script src="/static/js/app.js?v=6.1.0"></script>
+<script src="/static/js/app.js?v=6.2.0"></script>
 </body>
 </html>

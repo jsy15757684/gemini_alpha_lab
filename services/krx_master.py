@@ -1,4 +1,4 @@
-"""나무증권 국내주식 종목 마스터 (m_new_stock.mst) — 국내 스캘퍼(모의) 대장주 선정의 후보군.
+"""나무증권 국내주식 종목 마스터 (m_new_stock.mst) — 국내 PEAD(모의) 후보군.
 
   https://www.nhplug.com/instruments/m_new_stock.mst   (인증 없음 · 공개)
   레코드 237바이트 고정폭 · CP949 · 우측 공백 · 끝 1바이트 LF · 파일 헤더 없음

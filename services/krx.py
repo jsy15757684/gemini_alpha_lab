@@ -1,4 +1,4 @@
-"""나무증권 국내주식 (KRX) 시세 — 국내 스캘퍼(모의)용. **주문 기능은 없다.**
+"""나무증권 국내주식 (KRX) 시세 — 국내 PEAD(모의)용. **주문 기능은 없다.**
 
 2026-10-06 에 지운 ORB 봇의 krx.py 에서 시세 부분만 되살렸다 (주문 · 잔고 · 실시간은 뺐다).
   시세   POST {실서버}/krstock/quote/v1/currentPrice   (2026-10-21 실계좌 키로 확인)
@@ -16,7 +16,7 @@ from services.namuh import NamuhError, _nh_post
 
 logger = logging.getLogger(__name__)
 
-MAX_WATCH = 28          # 선정기(kr_selector)가 한 번에 고르는 상한
+MAX_WATCH = 28          # 한 번에 지켜보는 종목 상한
 
 # 모의 장부에서 매도 손익에 빼는 비용(%) — 증권거래세 + 수수료, 높은 쪽으로 잡는다.
 SELL_COST_PCT = 0.20

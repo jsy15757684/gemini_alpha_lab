@@ -782,80 +782,6 @@ async function loadMuma() {
   }
 }
 
-// ───────── 국내 스캘퍼 (모의) ─────────
-
-const SCALP_KIND = { BUY: "매수", PARTIAL: "1차 익절(절반)", TARGET: "목표 익절", TRAIL: "트레일링",
-                     STOP_LOSS: "손절", FORCE: "09:30 청산", STALE: "미청산 정리",
-                     TIME: "타임컷", PYRAMID: "불타기", FLOOR: "보존선 이탈" };
-const SCALP_PHASE = { wait: "08:50 후보 훑기 대기", select: "후보 훑는 중 (약 7분)", selected: "08:57:50 다시 거르기 대기",
-                      refine: "다시 거르는 중", ready: "09:00 장 시작 대기", trade: "감시 · 매매 중", done: "오늘 끝" };
-
-async function loadScalper() {
-  try {
-    renderScalper(await api("/api/namuh/scalper"));
-  } catch (e) {
-    setAlert($("scalperAlert"), `국내 스캘퍼 상태를 불러오지 못했습니다: ${e.message}`, "error");
-  }
-}
-
-function renderScalper(s) {
-  $("scalperEnabled").checked = !!s.enabled;
-  if ($("scalperEntryMode") && document.activeElement?.id !== "scalperEntryMode") {
-    $("scalperEntryMode").value = s.params.entryMode || "HYBRID_PRO";
-  }
-  document.querySelectorAll(".scalper-skill").forEach(el => { el.checked = !!s.params[el.dataset.skill]; });
-  setAlert($("scalperAlert"), !s.running ? "스캘퍼가 돌고 있지 않습니다 (나무증권 키 · APP_SCALPER 확인)"
-    : (s.lastError ? `최근 오류: ${s.lastError}` : ""), s.running ? "warn" : "error");
-  const m = s.summary, won0 = (v) => `${Math.round(v).toLocaleString()}원`;
-  $("scalperSummary").innerHTML = `<div class="metrics">
-    <div class="metric"><div class="metric-k">누적 가상 손익</div><div class="metric-v ${m.pnl >= 0 ? "up" : "down"}">${m.pnl >= 0 ? "+" : ""}${won0(m.pnl)}</div></div>
-    <div class="metric"><div class="metric-k">기록한 날 · 매매한 날</div><div class="metric-v">${m.days} · ${m.tradedDays}</div></div>
-    <div class="metric"><div class="metric-k">종목 매매 · 이긴 수</div><div class="metric-v">${m.positions} · ${m.wins}</div></div>
-    <div class="metric"><div class="metric-k">승률</div><div class="metric-v">${m.winRate == null ? "-" : m.winRate + "%"}</div></div>
-    <div class="metric"><div class="metric-k">1건당 평균 손익</div><div class="metric-v ${(m.perPosition ?? 0) >= 0 ? "up" : "down"}">${m.perPosition == null ? "-" : (m.perPosition >= 0 ? "+" : "") + won0(m.perPosition)}</div></div>
-    <div class="metric"><div class="metric-k">평균 최대 상승 · 하락 (MFE · MAE)</div><div class="metric-v">${m.avgMfePct == null ? "-" : `+${m.avgMfePct}% · ${m.avgMaePct}%`}</div></div></div>`;
-  const d = s.day || {};
-  const chosen = (d.chosen || []).map(c => `${escapeHtml(c.name)} <span class="muted">(${escapeHtml(c.code)} · 예상 갭 ${Number(c.gap).toFixed(2)}% · 체결량/전일 ${Number(c.score).toFixed(2)})</span>`).join("<br>") || "-";
-  const held = (s.positions || []).map(p => `<tr><td>${escapeHtml(p.name)}</td><td>${p.remaining.toLocaleString()}/${p.qty.toLocaleString()}주</td>
-    <td>${won0(p.entry)}</td><td>${won0(p.price)}</td><td class="${p.netPct >= 0 ? "up" : "down"}">${p.netPct.toFixed(2)}%</td></tr>`).join("");
-  const sel = d.selection || {};
-  $("scalperToday").innerHTML = `<div class="small">${escapeHtml(d.date || "-")} · <b>${escapeHtml(SCALP_PHASE[d.phase] || d.phase || "-")}</b>
-      ${d.note ? ` · ${escapeHtml(d.note)}` : ""}${sel.scanned != null ? ` · 훑은 ${sel.scanned} · 예상체결 ${sel.withExpected ?? "-"} · 통과 ${sel.passed ?? "-"}` : ""}</div>
-    <div class="small" style="margin-top:.4rem">대장주: ${chosen}</div>
-    ${Object.entries({ ...(d.thin || {}), ...(d.skipped || {}) }).map(([c, why]) => `<div class="muted small">· ${escapeHtml(c)} 진입 보류: ${escapeHtml(why)}</div>`).join("")}
-    ${held ? `<div class="tbl-wrap" style="margin-top:.4rem"><table><thead><tr><th>가상 보유</th><th>남은/산 수량</th><th>매수가</th><th>현재가</th><th>순수익률</th></tr></thead><tbody>${held}</tbody></table></div>` : ""}`;
-  const trades = (s.trades || []).map(t => `<tr><td>${escapeHtml(t.date.slice(5))} ${escapeHtml(t.time)}</td><td>${escapeHtml(t.name)}</td>
-    <td>${escapeHtml(SCALP_KIND[t.kind] || t.kind)}</td><td>${won0(t.price)}</td><td>${t.qty.toLocaleString()}</td>
-    <td class="${t.pnl >= 0 ? "up" : "down"}">${t.kind === "BUY" ? "" : (t.pnl >= 0 ? "+" : "") + won0(t.pnl)}</td><td class="muted small">${escapeHtml(t.reason)}${t.mfePct != null ? ` · 최대 +${t.mfePct}% / ${t.maePct}%` : ""}${(t.skills || []).length ? ` · [${escapeHtml(t.skills.join(", "))}]` : ""}</td></tr>`).join("");
-  $("scalperTrades").innerHTML = trades ? `<div class="tbl-wrap"><table><thead><tr><th>시각</th><th>종목</th><th>구분</th><th>가격</th><th>수량</th><th>손익</th><th>사유</th></tr></thead><tbody>${trades}</tbody></table></div>` : `<div class="empty">아직 가상 체결이 없습니다.</div>`;
-  const days = (s.days || []).map(x => `<tr><td>${escapeHtml(x.date)}</td><td>${escapeHtml((x.chosen || []).join(", ") || "-")}</td>
-    <td>${x.positions}</td><td>${x.wins}</td><td class="${x.pnl >= 0 ? "up" : "down"}">${x.pnl >= 0 ? "+" : ""}${won0(x.pnl)}</td><td class="muted small">${escapeHtml(x.note || "")}${x.halt ? ` · ${escapeHtml(x.halt)}` : ""}</td></tr>`).join("");
-  $("scalperDays").innerHTML = days ? `<div class="tbl-wrap"><table><thead><tr><th>날짜</th><th>대장주</th><th>매매</th><th>이김</th><th>손익</th><th>메모</th></tr></thead><tbody>${days}</tbody></table></div>` : `<div class="empty">아직 기록한 날이 없습니다.</div>`;
-  const sh = (s.shadow || []).map(r => `<tr><td><b>${escapeHtml(r.key)}</b></td><td>${escapeHtml(r.label)}</td><td>${r.positions}</td><td>${r.wins}</td>
-    <td class="${r.pnl >= 0 ? "up" : "down"}">${r.pnl >= 0 ? "+" : ""}${won0(r.pnl)}</td>
-    <td>${r.perPosition == null ? "-" : (r.perPosition >= 0 ? "+" : "") + won0(r.perPosition)}</td><td>${r.avgMfePct == null ? "-" : "+" + r.avgMfePct + "%"}</td></tr>`).join("");
-  $("scalperShadow").innerHTML = sh ? `<div class="tbl-wrap"><table><thead><tr><th></th><th>진입 신호</th><th>매매</th><th>이김</th><th>손익</th><th>1건당</th><th>산 뒤 평균 최대 상승</th></tr></thead><tbody>${sh}</tbody></table></div>
-    <div class="muted small">그림자 기록을 시작한 날부터 셉니다. 불타기 · 하루 손실 한도는 그림자에 쓰지 않습니다.</div>` : "";
-  const st = (s.shadowTrades || []).map(t => `<tr><td>${escapeHtml(t.variant)}</td><td>${escapeHtml(t.date.slice(5))} ${escapeHtml(t.time)}</td><td>${escapeHtml(t.name)}</td>
-    <td>${escapeHtml(SCALP_KIND[t.kind] || t.kind)}</td><td>${won0(t.price)}</td><td>${t.qty.toLocaleString()}</td>
-    <td class="${t.pnl >= 0 ? "up" : "down"}">${t.kind === "BUY" ? "" : (t.pnl >= 0 ? "+" : "") + won0(t.pnl)}</td>
-    <td class="muted small">${escapeHtml(t.reason)}${t.mfePct != null ? ` · 최대 +${t.mfePct}% / ${t.maePct}%` : ""}</td></tr>`).join("");
-  $("scalperShadowTrades").innerHTML = st ? `<div class="tbl-wrap"><table><thead><tr><th>신호</th><th>시각</th><th>종목</th><th>구분</th><th>가격</th><th>수량</th><th>손익</th><th>사유</th></tr></thead><tbody>${st}</tbody></table></div>` : `<div class="empty">아직 그림자 체결이 없습니다.</div>`;
-  const p = s.params;
-  const modeLabel = (s.entryModes && s.entryModes[p.entryMode]) || p.entryMode || "HYBRID_PRO";
-  $("scalperRules").innerHTML = `진입 기법: <b>${escapeHtml(modeLabel)}</b> · 종목 ${p.maxStocks}개 · 종목당 ${won0(p.positionKrw)} · 등락률 ${p.maxChangePct}% 이하 (${escapeHtml(p.entryEnd)}까지 진입) ·
-    1차 익절 +${p.partialPct}% 절반 · 목표 +${p.targetPct}% · 손절 −${p.stopPct}% · 트레일링 고점 대비 −${p.trailPct}% · ${escapeHtml(p.forceClose)} 기본 청산 ·
-    비용 ${p.costPct}% ·
-    ④ VWAP·윗꼬리 필터 ${p.vwapFilterOn ? `켬 (현재가 ≥ VWAP & 윗꼬리 ≤ ${Math.round((p.maxWickRatio || 0.45) * 100)}%)` : "끔"} ·
-    ③ 호가 불균형 ${p.imbalanceOn ? `켬 (매도잔량 ÷ 매수잔량 ≥ ${p.imbalanceMin}배일 때만 매수)` : "끔"} ·
-    ⑤ 본전 보존선 ${p.breakevenOn ? `켬 (+${p.breakevenPct || 1.2}% 도달 시 수수료 포함 본전가 잠금)` : "끔"} ·
-    ⑥ 불타기 ${p.pyramidOn ? `켬 (+${p.pyramidPct}% · 거래 속도 ${p.pyramidVolX}배면 ${p.pyramidAddPct}% 추가 · 평단 아래면 전량)` : "끔"} ·
-    ⑦ 대장주 추세 홀딩 ${p.trendHoldOn ? `켬 (09:30 수익 +${p.trendHoldMinPct || 0.5}% & VWAP 위면 ${escapeHtml(p.trendClose || "15:15")}까지 트레일링 연장)` : "끔"} ·
-    ② 타임컷 ${p.timeStopOn ? `켬 (${p.timeStopSec}초 안에 +${p.timeStopPct}% 못 찍으면 매도)` : "끔"} ·
-    모의 체결가는 10단계 호가 잔량을 먹어 내려간 평균 · 정적 VI 상단까지 목표 익절폭 여유가 없으면 진입 안 함 · 같은 종목 하루 1번 · 손절 ${p.maxDayStops}번 또는 시드 ${won0(p.seedKrw)}의 −${p.maxDayLossPct}% 손실이면 그날 신규 진입 끝 · 선정 예상 갭 ${p.gapMinPct}~${p.gapMaxPct}%`;
-  $("scalperLogs").innerHTML = (s.logs || []).map(l => `${escapeHtml(l.time)} ${escapeHtml(l.message)}`).join("<br>");
-}
-
 // ───────── 국내 PEAD · 기준선 스윙 (모의) ─────────
 
 const PEAD_KIND = {
@@ -1800,13 +1726,11 @@ async function boot() {
     $(tab.dataset.panel).classList.remove("hidden");
     if (tab.dataset.panel === "panel-trades") loadTradeHistory();
     if (tab.dataset.panel === "panel-muma") loadMuma();
-    if (tab.dataset.panel === "panel-scalper") loadScalper();
     if (tab.dataset.panel === "panel-pead") loadPead();
     if (tab.dataset.panel === "panel-account") { loadNamuhAccount(); }
   });
 
   if ($("refreshMumaBtn")) $("refreshMumaBtn").onclick = () => loadMuma();
-  if ($("refreshScalperBtn")) $("refreshScalperBtn").onclick = () => loadScalper();
   if ($("refreshPeadBtn")) $("refreshPeadBtn").onclick = () => loadPead();
   if ($("peadScanBtn")) $("peadScanBtn").onclick = () => triggerPeadScan();
   if ($("savePeadParamsBtn")) $("savePeadParamsBtn").onclick = () => savePeadParams();
@@ -1818,27 +1742,6 @@ async function boot() {
         body: JSON.stringify({ on: e.target.checked }),
       }));
     } catch (err) { setAlert($("peadAlert"), `켜기/끄기 실패: ${err.message}`, "error"); loadPead(); }
-  };
-  if ($("scalperEntryMode")) $("scalperEntryMode").onchange = async (e) => {
-    try {
-      renderScalper(await api("/api/namuh/scalper/skills", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ entryMode: e.target.value }),
-      }));
-    } catch (err) { setAlert($("scalperAlert"), `기법 변경 실패: ${err.message}`, "error"); loadScalper(); }
-  };
-  document.querySelectorAll(".scalper-skill").forEach(el => el.onchange = async () => {
-    try {
-      renderScalper(await api("/api/namuh/scalper/skills", { method: "POST", headers: { "Content-Type": "application/json" },
-                                                               body: JSON.stringify({ [el.dataset.skill]: el.checked }) }));
-    } catch (err) { setAlert($("scalperAlert"), `스킬 변경 실패: ${err.message}`, "error"); loadScalper(); }
-  });
-  if ($("scalperEnabled")) $("scalperEnabled").onchange = async (e) => {
-    try {
-      renderScalper(await api("/api/namuh/scalper/enable", { method: "POST", headers: { "Content-Type": "application/json" },
-                                                               body: JSON.stringify({ on: e.target.checked }) }));
-    } catch (err) { setAlert($("scalperAlert"), `켜기/끄기 실패: ${err.message}`, "error"); loadScalper(); }
   };
   if ($("usMarketPill")) $("usMarketPill").onclick = () => loadUsMarketStatus();
   if ($("macroGearPill")) $("macroGearPill").onclick = () => loadMacroRegime();
@@ -1853,7 +1756,6 @@ async function boot() {
     setInterval(loadMacroRegime, 30000),
     setInterval(renderFreshness, 1000),
     setInterval(() => { if (!$("panel-muma").classList.contains("hidden")) loadMuma(); }, 30000),
-    setInterval(() => { if (!$("panel-scalper").classList.contains("hidden")) loadScalper(); }, 10000),
     setInterval(() => { if ($("panel-pead") && !$("panel-pead").classList.contains("hidden")) loadPead(); }, 12000),
   );
 
