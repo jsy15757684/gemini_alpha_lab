@@ -140,13 +140,13 @@ except Exception as e:
 
 print("\n── 취급 종목 (3배 레버리지 ETF 만) ──")
 from services.namuh import NAMUH_STOCKS   # noqa: E402
-check("3배 ETF 5종만 남아 있다", set(NAMUH_STOCKS) == {"TQQQ", "SOXL", "UPRO", "TECL", "FNGU"},
+check("3배 ETF 8종만 남아 있다", set(NAMUH_STOCKS) == {"TQQQ", "SOXL", "UPRO", "TECL", "FNGU", "BULZ", "HIBL", "CURE"},
       " · ".join(sorted(NAMUH_STOCKS)))
 check("1배 개별주가 없다", all(v["leverage"] == "3x" for v in NAMUH_STOCKS.values()),
       "NVDA·AAPL·TSLA 제거됨")
 check("거래소 코드가 종목 마스터와 맞다",
       NAMUH_STOCKS["TQQQ"]["market"] == "NASDAQ"
-      and all(NAMUH_STOCKS[t]["market"] == "NYSE" for t in ("SOXL", "UPRO", "TECL", "FNGU")),
+      and all(NAMUH_STOCKS[t]["market"] == "NYSE" for t in ("SOXL", "UPRO", "TECL", "FNGU", "BULZ", "HIBL", "CURE")),
       "TQQQ=NQQ 나스닥 · 나머지 NYY 뉴욕")
 _srv = open("server.py", encoding="utf-8").read()
 check("서버가 목록에 없는 종목의 배포를 막는다",
