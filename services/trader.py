@@ -2207,6 +2207,9 @@ class BotManager:
         # 프로세스를 나눴으면 호출부가 두 일지를 합쳐서 넘긴다.
         rows = tradelog.all_rows() if rows is None else sorted(
             rows, key=lambda r: r.get("time") or "", reverse=True)
+        # v6 부터 미국 ETF 전용이다. 예전 빗썸(리플 · 솔라나 등) 체결은 일지 파일에 남겨 두되
+        # 화면의 체결 일지 · 종목별 요약 · 합계에서는 뺀다.
+        rows = [r for r in rows if tradelog.is_namuh_row(r)]
 
         fx_rate = 1380.0
         try:

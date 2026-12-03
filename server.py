@@ -417,7 +417,8 @@ def bot_trades():
         return bot_manager.all_trade_history()
     # crypto 쪽 일지에 남아 있는 나무증권 행(나누기 전 기록)은 빼고, 워커가
     # 옮겨 간 뒤 쌓은 일지를 합친다. 같은 체결이 두 번 세어지지 않게 한다.
-    rows = [r for r in tradelog.all_rows() if not tradelog.is_namuh_row(r)]
+    # 예전 빗썸(암호화폐) 체결은 보여 주지 않는다 — all_trade_history 가 미국 ETF 행만 남긴다.
+    rows = []
     warns = [tradelog.warning()] if tradelog.warning() else []
     try:
         w = worker_client.get_json("/api/internal/trade_rows", timeout=15)

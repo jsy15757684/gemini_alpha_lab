@@ -175,7 +175,7 @@ try:
     check("워커 오류 표시가 없다", "workerError" not in lst, lst.get("workerError", ""))
     tr = s.get(f"http://127.0.0.1:{cport}/api/bot/trades", timeout=20).json()
     tids = sorted(t["id"] for t in tr["trades"])
-    check("매매일지를 합치되 중복이 없다", tids == ["t-crypto", "t-namuh"], f"{tids}")
+    check("매매일지는 미국 ETF 체결만 · 중복 없이 (옛 빗썸 체결은 빼고)", tids == ["t-namuh"], f"{tids}")
     mt = s.get(f"http://127.0.0.1:{cport}/api/muma/table", timeout=20)
     check("무매법 표는 워커가 만든다", mt.ok and [r["botId"] for r in mt.json()["rows"]] == ["TQQQ-1-bbbbbb"],
           f"HTTP {mt.status_code}")
@@ -201,7 +201,7 @@ try:
     check("나무증권 경로는 503 으로 실패를 알린다", r.status_code == 503, f"HTTP {r.status_code}")
     tr = s.get(f"http://127.0.0.1:{cport}/api/bot/trades", timeout=20).json()
     check("일지는 나누기 전 기록으로라도 보이고 경고를 띄운다",
-          sorted(t["id"] for t in tr["trades"]) == ["t-crypto", "t-namuh"] and tr.get("ledgerWarning"),
+          sorted(t["id"] for t in tr["trades"]) == ["t-namuh"] and tr.get("ledgerWarning"),
           (tr.get("ledgerWarning") or "")[:50])
 
     print("── 되돌리기 (한 프로세스 all 로) ──")
