@@ -300,6 +300,11 @@ function renderCapitalHint() {
       + (total && Math.abs(total - avail) >= 0.01 ? ` · 총 외화자산 $${fmt(total)}` : "")
       + mockTag;
   }
+  const cc = a.capitalCheck;
+  if (cc && cc.committed > 0) {
+    el.innerHTML += `<br>돌고 있는 봇 몫 $${fmt(cc.committed)} 제외 · 새 봇에 쓸 수 있는 돈 `
+      + `<b style="color:${cc.free > 0 ? "var(--accent)" : "var(--bad)"}">$${fmt(Math.max(0, cc.free))}</b>`;
+  }
 }
 
 function setMarket(market = "stock") {
@@ -1280,11 +1285,21 @@ async function loadMacroRegime() {
 
 // ───────── 나무증권 계정 ─────────
 
+function renderCapitalAlert(a) {
+  const cc = a && a.balanceOk ? a.capitalCheck : null;
+  const fmt = (v) => Number(v || 0).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  if (!cc || cc.ok) return setAlert($("capitalAlert"), null);
+  const per = (cc.bots || []).filter(b => b.need > 0).map(b => `${escapeHtml(b.coin)} $${fmt(b.need)}`).join(" · ");
+  setAlertHtml($("capitalAlert"), `<b>⚠ 자금 한도 초과</b> — 돌고 있는 봇들이 앞으로 쓸 현금 <b>$${fmt(cc.committed)}</b>(${per})이
+    주문 가능 금액 <b>$${fmt(cc.orderable)}</b>보다 <b>$${fmt(cc.shortfall)}</b> 많습니다. 회차 후반에 매수가 막힐 수 있으니 입금하거나 봇 운용 자본을 줄이세요.`, "warn");
+}
+
 async function loadNamuhAccount() {
   try {
     const a = await api("/api/namuh/account");
     lastNamuhAccount = a;
     renderCapitalHint();
+    renderCapitalAlert(a);
     const pill = $("namuhPill");
     if (pill) {
       if (!a.connected) {

@@ -109,6 +109,26 @@ def margin_code(need_usd: float, balance: Optional[Dict[str, Any]]) -> str:
     return MARGIN_USD if usd >= need_usd else MARGIN_KRW
 
 
+def capital_check(bots: List[Dict[str, Any]], orderable_usd: float) -> Dict[str, Any]:
+    """돌고 있는 실전 봇들이 앞으로 쓸 현금 합계가 계좌 주문가능금액 안에 드는지 본다.
+
+    봇 몫 = 봇 장부의 남은 현금(cashKrw) — 아직 정산 전인 LOC 매수(pendingBuyUsd)는 뺀다.
+    증권사는 접수된 LOC 금액을 주문가능금액에서 이미 빼 두므로 두 번 세지 않는다.
+    사용자가 직접 보유한 주식은 현금이 아니라 계산에 들어가지 않는다.
+    """
+    live = [b for b in bots if b.get("currency") == "USD" and str(b.get("mode")).upper() == "LIVE"
+            and b.get("isRunning")]
+    rows = []
+    for b in live:
+        need = max(0.0, float(b.get("cashKrw") or 0.0) - float(b.get("pendingBuyUsd") or 0.0))
+        rows.append({"botId": b.get("botId"), "coin": b.get("coin"), "need": round(need, 2)})
+    committed = sum(r["need"] for r in rows)
+    free = float(orderable_usd or 0.0) - committed
+    return {"orderable": round(float(orderable_usd or 0.0), 2), "committed": round(committed, 2),
+            "free": round(free, 2), "shortfall": round(max(0.0, -free), 2), "ok": free >= -0.005,
+            "bots": rows}
+
+
 def buying_power_usd(balance: Dict[str, Any], fx_rate: Optional[float]) -> Dict[str, Any]:
     """달러로 환산한 매수 여력. 배포 가드와 화면이 같은 계산을 쓴다.
 

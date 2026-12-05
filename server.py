@@ -358,6 +358,13 @@ def deploy_bot(req: DeployRequest):
         from services.fx import get_official_fx
         fx = (get_official_fx() or {}).get("rate")
         bp = namuh.buying_power_usd(namuh_keystore.account.with_orderable(test.get("balance") or {}), fx)
+        cc = namuh.capital_check(bot_manager.all_status(), bp["total"])
+        if cc["committed"] > 0 and cc["free"] < req.capitalKrw:
+            per = " · ".join(f"{r['coin']} ${r['need']:,.2f}" for r in cc["bots"] if r["need"] > 0)
+            raise HTTPException(400,
+                f"돌고 있는 봇들이 앞으로 쓸 현금 ${cc['committed']:,.2f}({per})을 빼면 새 봇에 쓸 수 있는 돈은 "
+                f"${max(0.0, cc['free']):,.2f} 뿐입니다 — 운용 자본 ${req.capitalKrw:,.2f} 를 줄이거나 입금한 뒤 다시 가동하세요. "
+                f"(주문 가능 ${cc['orderable']:,.2f})")
         if bp["total"] < req.capitalKrw:
             parts = [f"달러 ${bp['usd']:,.2f}"]
             if bp["krwCounted"]:
@@ -563,6 +570,7 @@ def namuh_account_status():
             st.update({
                 "balanceOk": True,
                 "buyingPower": bp,
+                "capitalCheck": namuh.capital_check(bot_manager.all_status(), bp["total"]),
                 "marginPref": namuh.MARGIN_PREF,
                 "usdAvailable": bal.get("usdAvailable", 0.0),
                 "usdTotal": bal.get("usdTotal", 0.0),

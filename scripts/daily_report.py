@@ -179,7 +179,13 @@ def build(data: Dict[str, Any], server_now: Optional[datetime] = None) -> str:
                          f"@ ${float(t.get('price') or 0):,.2f}")
     else:
         lines.append("  지난 24시간 체결 없음")
-    if acc.get("buyingPower"):
+    cc = acc.get("capitalCheck")
+    if cc:
+        lines.append(f"  주문 가능 ${float(cc.get('orderable') or 0):,.0f} · 봇들이 쓸 현금 ${float(cc.get('committed') or 0):,.0f}"
+                     f" · 여유 ${float(cc.get('free') or 0):,.0f}")
+        if not cc.get("ok", True):
+            alerts.append(f"봇 현금 합계가 주문 가능 금액보다 ${float(cc.get('shortfall') or 0):,.0f} 많음 (회차 후반 매수가 막힐 수 있음)")
+    elif acc.get("buyingPower"):
         lines.append(f"  주문 가능 ${float(acc['buyingPower'].get('usd') or 0):,.0f}")
 
     # ── 서버 ──

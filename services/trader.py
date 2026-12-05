@@ -2048,6 +2048,10 @@ class TradingBot:
             "cashKrw": round(self.cash, 2 if self.currency == "USD" else 0),
             "budgetCarryover": round(self.budget_carryover, 2),
             "pendingLocOrders": len(self.pending_orders),
+            # 접수만 되고 아직 정산 전인 LOC 매수 금액. 증권사는 이 돈을 주문가능금액에서 이미 빼 두지만
+            # 봇 현금(cash)은 정산 때 줄어든다 — 자금 한도 계산이 두 번 빼지 않게 따로 알린다.
+            "pendingBuyUsd": round(sum(float(o.get("units") or 0) * float(o.get("limit") or 0)
+                                       for o in self.pending_orders) * (1 + namuh.FEE_PCT / 100.0), 2),
             "locSession": self.loc_session,
             "orderHold": self.order_hold,
             "fxRate": round(fx_rate, 2),
