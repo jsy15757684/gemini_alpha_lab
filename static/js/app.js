@@ -1,4 +1,4 @@
-// 빗썸 원화 자동매매 콘솔 — 프론트엔드
+// 알파랩 미국 ETF 자동매매 콘솔 — 프론트엔드
 // 원칙: 서버가 실패를 알려주면 그대로 화면에 보여준다. 임의로 채워 넣지 않는다.
 
 const $ = (id) => document.getElementById(id);
@@ -391,6 +391,7 @@ async function deployBot() {
       }),
     });
     await loadBots();
+    showDeploy(false);
     // 봇 탭으로 이동
     const botTab = document.querySelector('.tab[data-panel="panel-bots"]');
     if (botTab) botTab.click();
@@ -593,9 +594,12 @@ async function loadBots() {
         el.innerHTML = "";
       }
     }
+    lastBots = bots;
+    renderHomeSummary();
     $("botList").innerHTML = bots.length
       ? bots.map(botCard).join("")
-      : `<div class="empty">가동 중인 무한매수 봇이 없습니다.</div>`;
+      : `<div class="empty">가동 중인 무한매수 봇이 없습니다. <a href="#" id="emptyDeployLink">＋ 새 봇 가동</a></div>`;
+    if ($("emptyDeployLink")) $("emptyDeployLink").onclick = (e) => { e.preventDefault(); showDeploy(true); };
     bindBotList($("botList"), Object.fromEntries(bots.map(b => [b.botId, b])));
   } catch (e) { console.error("봇 목록 실패:", e); }
 }
@@ -755,19 +759,21 @@ function renderMumaBot(r) {
     </div></details>`;
 }
 
-function renderMumaRealized(rz) {
-  if (!rz.rows.length) return $("mumaRealized").innerHTML = `<div class="empty">아직 실현된 매도가 없습니다.</div>`;
+function renderMumaRealized(rz, elId = "perfRealized") {
+  if (!$(elId)) return;
+  if (!rz || !rz.rows.length) return $(elId).innerHTML = `<div class="empty">아직 실현된 매도가 없습니다.</div>`;
   const head = rz.months.map(m => `<th>${escapeHtml(m.replace("-", "."))}</th>`).join("");
   const body = rz.rows.map(r => `<tr><td><b>${escapeHtml(r.ticker)}</b></td>${rz.months.map(m => {
     const v = r.byMonth[m];
     return `<td class="${cls(v)}">${v == null ? "" : usd(v)}</td>`;
   }).join("")}<td class="${cls(r.total)}"><b>${usd(r.total)}</b></td></tr>`).join("");
-  $("mumaRealized").innerHTML = `<div class="tbl-wrap"><table><thead><tr><th>TICKER</th>${head}<th>합계</th></tr></thead>
+  $(elId).innerHTML = `<div class="tbl-wrap"><table><thead><tr><th>TICKER</th>${head}<th>합계</th></tr></thead>
     <tbody>${body}</tbody></table></div>`;
 }
 
-function renderMumaCycles(list) {
-  if (!list || !list.length) return $("mumaCycles").innerHTML = `<div class="empty">아직 끝난 사이클이 없습니다.</div>`;
+function renderMumaCycles(list, elId = "perfCycles") {
+  if (!$(elId)) return;
+  if (!list || !list.length) return $(elId).innerHTML = `<div class="empty">아직 끝난 사이클이 없습니다.</div>`;
   const body = list.map(c => {
     const period = `${escapeHtml(c.start || "?")} → ${c.open ? "<b>진행 중</b>" : escapeHtml(c.end)}`;
     const pnl = c.open ? `${usd(c.pnl)}${c.unrealized != null ? ` <span class="muted small">(평가 ${usd(c.unrealized)})</span>` : ""}` : usd(c.pnl);
@@ -780,10 +786,20 @@ function renderMumaCycles(list) {
   const done = list.filter(c => !c.open);
   const sum = done.reduce((a, c) => a + c.pnl, 0);
   const avgDays = done.length ? Math.round(done.reduce((a, c) => a + (c.days || 0), 0) / done.length) : 0;
-  $("mumaCycles").innerHTML = `<div class="tbl-wrap"><table>
+  $(elId).innerHTML = `<div class="tbl-wrap"><table>
     <thead><tr><th>종목</th><th>기간</th><th>걸린 날</th><th>매수 횟수</th><th>최대 투입금</th><th>실현손익</th><th>수익률</th></tr></thead>
     <tbody>${body}${done.length ? `<tr class="muma-sum"><td colspan="2">끝난 사이클 ${done.length}개</td><td>평균 ${avgDays}일</td><td></td><td></td>
       <td class="${cls(sum)}"><b>${usd(sum)}</b></td><td></td></tr>` : ""}</tbody></table></div>`;
+}
+
+async function loadPerfTables() {
+  try {
+    const data = await api("/api/muma/table");
+    renderMumaRealized(data.realized);
+    renderMumaCycles(data.cycles);
+  } catch (e) {
+    if ($("perfCycles")) $("perfCycles").innerHTML = `<div class="alert alert-error">사이클 성과를 불러오지 못했습니다: ${escapeHtml(e.message)}</div>`;
+  }
 }
 
 async function loadMuma() {
@@ -1312,12 +1328,72 @@ function renderCapitalAlert(a) {
     주문 가능 금액 <b>$${fmt(cc.orderable)}</b>보다 <b>$${fmt(cc.shortfall)}</b> 많습니다. 회차 후반에 매수가 막힐 수 있으니 입금하거나 봇 운용 자본을 줄이세요.`, "warn");
 }
 
+// ───────── 홈 요약 ─────────
+let lastBots = [];
+const usd2 = (v) => `$${Number(v || 0).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
+const signed = (v, f) => `${Number(v || 0) >= 0 ? "+" : "-"}${f(Math.abs(Number(v || 0)))}`;
+
+function renderHomeSummary() {
+  if (!$("homeSummary")) return;
+  const us = lastBots.filter(b => b.currency === "USD");
+  const eq = us.reduce((a, b) => a + Number(b.equityKrw || 0), 0);
+  const unreal = us.reduce((a, b) => a + Number(b.unrealizedPnlKrw || 0), 0);
+  $("hsEquity").textContent = us.length ? usd2(eq) : "-";
+  $("hsEquitySub").innerHTML = us.length
+    ? `봇 ${us.length}개 · 평가손익 <span class="${cls(unreal)}">${signed(unreal, usd2)}</span>` : "가동 중인 봇 없음";
+
+  const a = lastNamuhAccount, cc = a && a.balanceOk ? a.capitalCheck : null;
+  if (cc) {
+    $("hsFree").innerHTML = `<span class="${cc.ok ? "" : "down"}">${usd2(Math.max(0, cc.free))}</span>`;
+    $("hsFreeSub").textContent = `주문 가능 ${usd2(cc.orderable)} − 봇 몫 ${usd2(cc.committed)}`;
+  } else {
+    $("hsFree").textContent = "-";
+    $("hsFreeSub").textContent = a && !a.balanceOk ? "잔고 조회 실패" : "잔고 확인 중…";
+  }
+
+  const st = (RAW_TRADES_DATA.summary || {}).stocks;
+  if (st) {
+    $("hsRealized").innerHTML = `<span class="${cls(st.realizedPnlUsd)}">${signed(st.realizedPnlUsd, usd2)}</span>`;
+    $("hsRealizedSub").textContent = `매도 ${st.totalTrades || 0}회 · 약 ${won(st.realizedPnlKrwConverted || 0)}원`;
+  }
+  const tax = (RAW_TRADES_DATA.summary || {}).taxTracker;
+  if (tax) {
+    $("hsTax").textContent = `${Number(tax.usagePct || 0).toFixed(1)}%`;
+    $("hsTaxSub").textContent = `${tax.year}년 남은 ${won(tax.remainingDeductionKrw ?? 2500000)}원`;
+  }
+}
+
+const ACT_LABEL = { BUY: "매수", BUY_CHUNK: "분할매수", SELL: "익절(전량)", SELL_QUARTER: "쿼터 매도", SELL_PARTIAL: "부분 매도" };
+function renderHomeRecent() {
+  const el = $("homeRecent");
+  if (!el) return;
+  const rows = (RAW_TRADES_DATA.trades || []).slice(0, 8);
+  if (!rows.length) return el.innerHTML = `<div class="empty">아직 체결이 없습니다.</div>`;
+  el.innerHTML = rows.map(t => {
+    const sell = String(t.action || "").includes("SELL");
+    const pnl = sell && t.pnlKrw != null ? ` <span class="${cls(t.pnlKrw)}">${signed(t.pnlKrw, usd2)}</span>` : "";
+    return `<div class="recent-row"><span class="t">${escapeHtml(String(t.time || "").slice(5, 16))}</span>
+      <b>${escapeHtml(t.coin || "")}</b>
+      <span class="${sell ? "down" : "up"}">${escapeHtml(ACT_LABEL[t.action] || t.action || "")}</span>
+      <span class="r" title="${escapeHtml(t.reason || "")}">${escapeHtml(shortReason(t.reason))}</span>
+      <span style="font-family:var(--mono)">${Number(t.units || 0)}주 @ ${usd2(t.price)}${pnl}</span></div>`;
+  }).join("");
+}
+
+function showDeploy(open) {
+  const card = $("deployCard");
+  if (!card) return;
+  card.classList.toggle("hidden", !open);
+  if (open) card.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
 async function loadNamuhAccount() {
   try {
     const a = await api("/api/namuh/account");
     lastNamuhAccount = a;
     renderCapitalHint();
     renderCapitalAlert(a);
+    renderHomeSummary();
     const pill = $("namuhPill");
     if (pill) {
       if (!a.connected) {
@@ -1535,6 +1611,8 @@ async function loadTradeHistory() {
     }
 
     renderTradeRecords();
+    renderHomeSummary();
+    renderHomeRecent();
   } catch (e) {
     console.error("매매 일지 조회 실패:", e);
   }
@@ -1682,6 +1760,9 @@ async function boot() {
   $("botMode").onchange = () =>
     $("liveWarning").classList.toggle("hidden", $("botMode").value !== "LIVE");
   $("deployBtn").onclick = deployBot;
+  $("openDeployBtn").onclick = () => showDeploy($("deployCard").classList.contains("hidden"));
+  $("closeDeployBtn").onclick = () => showDeploy(false);
+  $("goPerfBtn").onclick = () => document.querySelector('.tab[data-panel="panel-trades"]').click();
   $("stopAllBtn").onclick = async () => {
     // 무엇이 팔리는지 집계해서 보여준다.
     let bots = [];
@@ -1757,7 +1838,7 @@ async function boot() {
     tab.classList.add("active");
     document.querySelectorAll(".panel").forEach(p => p.classList.add("hidden"));
     $(tab.dataset.panel).classList.remove("hidden");
-    if (tab.dataset.panel === "panel-trades") loadTradeHistory();
+    if (tab.dataset.panel === "panel-trades") { loadTradeHistory(); loadPerfTables(); }
     if (tab.dataset.panel === "panel-muma") loadMuma();
     if (tab.dataset.panel === "panel-pead") loadPead();
     if (tab.dataset.panel === "panel-account") { loadNamuhAccount(); }
@@ -1789,6 +1870,7 @@ async function boot() {
     setInterval(loadMacroRegime, 30000),
     setInterval(renderFreshness, 1000),
     setInterval(() => { if (!$("panel-muma").classList.contains("hidden")) loadMuma(); }, 30000),
+    setInterval(() => { if (!$("panel-trades").classList.contains("hidden")) loadPerfTables(); }, 30000),
     setInterval(() => { if ($("panel-pead") && !$("panel-pead").classList.contains("hidden")) loadPead(); }, 12000),
   );
 

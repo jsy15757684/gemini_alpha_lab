@@ -100,20 +100,22 @@ select.input{cursor:pointer}
 .container{max-width:none; margin:0; padding:1.2rem 1.1rem 1.1rem}
 .grid-2{display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:1rem}
 
-/* 봇 탭만 비율을 바꾼다. 가동 폼은 드롭다운 몇 개라 좁아도 되지만, 봇 카드는
-   넓어야 통계 8칸이 한 줄에 들어간다. 반반으로 두면 두 줄로 접혀 카드가
-   100px 씩 길어지고, 3대만 띄워도 화면을 넘긴다. */
-/* 가동 폼을 넓힌다. 비율로 잡아 큰 화면에서는 더 넓게, 좁은 화면에서는
-   봇 카드 쪽을 지킨다. 36% 를 넘기면 카드의 통계 7칸이 두 줄로 접혀
-   카드가 193 → 254px 로 길어진다 — 거기가 한계선이다. */
-#panel-bots > .grid-2{grid-template-columns:minmax(380px,36%) minmax(0,1fr)}
-@media (max-width:1100px){ #panel-bots > .grid-2{grid-template-columns:minmax(0,1fr)} }
-
-/* 봇 가동 폼은 1,600px 이 넘어 화면을 통째로 넘겼다. 오른쪽 '가동 중인 봇'
-   카드와 같은 높이로 묶고, 넘치는 부분은 카드 안에서만 스크롤하게 한다.
-   두 카드가 나란히 화면 안에 들어온다. */
-#panel-bots > .grid-2 > .card:first-child{max-height:calc(100vh - 248px); overflow-y:auto}
-@media (max-width:1100px){ #panel-bots > .grid-2 > .card:first-child{max-height:none; overflow:visible} }
+/* 홈 — 위에서 아래로: 요약 → (새 봇 폼) → 가동 중인 봇 → 최근 체결.
+   예전에는 가동 폼이 왼쪽 36% 를 늘 차지해 봇 카드가 좁았다. 폼은 '새 봇' 을 누를 때만 연다. */
+.home-summary{margin-bottom:1rem}
+.home-summary .metric-v{font-size:1.3rem}
+.metric-s{font-size:.7rem; color:var(--faint); margin-top:.2rem; font-family:var(--mono)}
+#deployCard{margin-bottom:1rem}
+#deployCard .form-grid{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
+#deployCard + .card{margin-top:0}
+.perf-h{font-size:.9rem; font-weight:700; color:var(--muted); margin:0 0 8px}
+.recent-row{display:grid; grid-template-columns:8.5rem 4rem 7rem 1fr auto; gap:.6rem; align-items:center;
+  padding:.4rem 0; border-bottom:1px solid var(--line); font-size:.82rem}
+.recent-row:last-child{border-bottom:0}
+.recent-row .t{color:var(--faint); font-family:var(--mono); font-size:.75rem}
+.recent-row .r{color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+@media (max-width:640px){.recent-row{grid-template-columns:1fr auto; row-gap:.1rem}
+  .recent-row .r{grid-column:1 / -1}}
 @media (max-width:900px){.grid-2{grid-template-columns:1fr}}
 
 .card{background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:1.1rem}
@@ -407,3 +409,13 @@ tr.muma-sum td{font-weight:700; background:var(--surface-2)}
 .pead-fold > summary::before{content:"▸"; color:var(--faint)}
 .pead-fold[open] > summary::before{content:"▾"}
 .pead-fold-body{padding:0 .85rem .85rem}
+
+/* 좁은 화면 — 머리줄이 세로로 찌그러지지 않게 줄을 바꾸고, 버튼 글자는 한 줄로 */
+.btn{white-space:nowrap}
+.brand{white-space:nowrap}
+@media (max-width:720px){
+  .topbar{flex-wrap:wrap; gap:.5rem}
+  .topbar-right{flex-wrap:wrap; gap:.4rem; width:100%}
+  .topbar-right #logoutBtn{margin-left:auto}
+  .card-head{flex-wrap:wrap}
+}

@@ -19,8 +19,8 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 
 # {자산 경로: (index.html 에 적힌 버전, 그 버전일 때의 내용 sha256)}
 EXPECTED = {
-    "static/js/app.js":    ("6.4.0", "c4d5beabb6547b0320102c4d366460c3"),
-    "static/css/style.css": ("5.4.0", "dece28c1ab4856a64a948efc17dd7baa"),
+    "static/js/app.js":    ("7.0.0", "d8c8e55163992489ebf94e0220fc7441"),
+    "static/css/style.css": ("6.0.0", "a2165abf43ce4c25d96cc8b34fcbc896"),
 }
 
 PASS, FAIL = [], []

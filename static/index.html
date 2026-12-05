@@ -3,11 +3,11 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>빗썸 원화 자동매매 콘솔</title>
+<title>알파랩 · 미국 ETF 자동매매</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;600&display=swap">
-<link rel="stylesheet" href="/static/css/style.css?v=5.4.0">
+<link rel="stylesheet" href="/static/css/style.css?v=6.0.0">
 </head>
 <body>
 
@@ -48,11 +48,11 @@
   </div>
 
   <nav class="tabs" id="tabs">
-    <button class="tab active" data-panel="panel-bots">🔄 무한매수 봇</button>
+    <button class="tab active" data-panel="panel-bots">🏠 홈</button>
+    <button class="tab" data-panel="panel-trades">📊 성과</button>
     <button class="tab" data-panel="panel-muma">📋 무매법 표</button>
-    <button class="tab" data-panel="panel-pead">📈 국내 PEAD·60일선 (모의)</button>
-    <button class="tab" data-panel="panel-trades">📜 매매 일지·수익</button>
-    <button class="tab" data-panel="panel-account">연동 계정·설정</button>
+    <button class="tab" data-panel="panel-pead">📈 국내 PEAD (모의)</button>
+    <button class="tab" data-panel="panel-account">⚙️ 설정</button>
   </nav>
 
   <main class="container">
@@ -61,9 +61,21 @@
     <!-- 봇 -->
     <section id="panel-bots" class="panel">
       <div class="alert alert-warn hidden" id="capitalAlert" style="margin-bottom: 12px;"></div>
-      <div class="grid-2">
-        <div class="card">
-          <h2 class="card-title">봇 가동</h2>
+
+      <!-- 한눈 요약 — 봇 평가 · 자금 여유 · 누적 실현 · 올해 비과세 한도 -->
+      <div class="metrics home-summary" id="homeSummary">
+        <div class="metric"><div class="metric-k">봇 평가자산</div><div class="metric-v" id="hsEquity">-</div><div class="metric-s" id="hsEquitySub"></div></div>
+        <div class="metric"><div class="metric-k">새 봇에 쓸 수 있는 돈</div><div class="metric-v" id="hsFree">-</div><div class="metric-s" id="hsFreeSub"></div></div>
+        <div class="metric"><div class="metric-k">누적 실현 손익</div><div class="metric-v" id="hsRealized">-</div><div class="metric-s" id="hsRealizedSub"></div></div>
+        <div class="metric"><div class="metric-k">올해 비과세 한도</div><div class="metric-v" id="hsTax">-</div><div class="metric-s" id="hsTaxSub"></div></div>
+      </div>
+
+      <!-- 새 봇 가동 — 평소에는 접어 둔다 -->
+      <div class="card hidden" id="deployCard">
+        <div class="card-head">
+          <h2 class="card-title">새 봇 가동</h2>
+          <button class="btn btn-ghost btn-sm" id="closeDeployBtn">닫기 ✕</button>
+        </div>
 
           <div style="margin-bottom: 12px;">
             <span class="badge" style="font-weight: 600; background: rgba(59, 130, 246, 0.15); color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.3); padding: 5px 12px; border-radius: 6px;">🇺🇸 미국 3배 레버리지 ETF (나무증권)</span>
@@ -196,16 +208,26 @@
             <button class="btn btn-primary btn-block" id="deployBtn">봇 가동</button>
           </div>
           <div class="alert alert-error hidden" id="deployError"></div>
-        </div>
+      </div>
 
-        <div class="card">
-          <div class="card-head">
-            <h2 class="card-title">가동 중인 무한매수 봇 <span class="muted" id="botCount"></span></h2>
+      <div class="card">
+        <div class="card-head">
+          <h2 class="card-title">가동 중인 무한매수 봇 <span class="muted" id="botCount"></span></h2>
+          <div class="inline">
+            <button class="btn btn-primary btn-sm" id="openDeployBtn">＋ 새 봇</button>
             <button class="btn btn-ghost btn-sm" id="stopAllBtn">전체 정지</button>
           </div>
-          <div class="alert alert-danger hidden" id="workerNotice"></div>
-          <div id="botList" class="bot-list"><div class="empty">가동 중인 봇이 없습니다.</div></div>
         </div>
+        <div class="alert alert-danger hidden" id="workerNotice"></div>
+        <div id="botList" class="bot-list"><div class="empty">가동 중인 봇이 없습니다.</div></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2 class="card-title">최근 체결</h2>
+          <button class="btn btn-ghost btn-sm" id="goPerfBtn">전체 보기 →</button>
+        </div>
+        <div id="homeRecent"><div class="empty">불러오는 중…</div></div>
       </div>
     </section>
 
@@ -214,8 +236,8 @@
       <div class="card">
         <div class="card-head">
           <div>
-            <h2 class="card-title">📜 자동매매 누적 성과 &amp; 실현 손익</h2>
-            <p class="muted small">가동 중이거나 완료된 봇들의 매수·매도 체결 일지와 누적 실현 손익 정산 현황입니다.</p>
+            <h2 class="card-title">📊 누적 성과</h2>
+            <p class="muted small">실현 손익 · 세금 한도 · 사이클별 · 월별 · 종목별 성과와 전체 체결 일지입니다.</p>
           </div>
           <div class="inline">
             <button class="btn btn-ghost btn-sm" id="refreshTradesBtn">🔄 새로고침</button>
@@ -293,7 +315,18 @@
         </div>
 
         <div style="margin-top: 18px;">
-          <h3 style="font-size: 0.9rem; font-weight: 700; color: var(--muted); margin-bottom: 8px;">📊 종목별 손익 요약</h3>
+          <h3 class="perf-h">🔁 사이클별 성과</h3>
+          <p class="muted small" style="margin:0 0 6px">첫 매수부터 전량 매도까지가 한 사이클입니다. 수익률 = 실현손익 ÷ 최대 투입금(원가 기준).</p>
+          <div id="perfCycles"><div class="empty">불러오는 중…</div></div>
+        </div>
+
+        <div style="margin-top: 18px;">
+          <h3 class="perf-h">📅 월별 실현 손익 (USD)</h3>
+          <div id="perfRealized"><div class="empty">불러오는 중…</div></div>
+        </div>
+
+        <div style="margin-top: 18px;">
+          <h3 class="perf-h">📊 종목별 손익 요약</h3>
           <div class="tbl-wrap">
             <table id="coinSummaryTable">
               <thead>
@@ -358,7 +391,6 @@
     </section>
 
 
-    <!-- 무매법 표 (무매법.xlsx 를 봇 장부로) -->
     <!-- 국내 60일 수급선 + PEAD 실적 모멘텀 스윙 — 모의 전용 (주문 없음) -->
     <section id="panel-pead" class="panel hidden">
       <div class="card">
@@ -471,7 +503,7 @@
         <div class="card-head">
           <div>
             <h2 class="card-title">📋 무매법 표</h2>
-            <p class="muted small">무매법.xlsx 의 현황 · 당일 주문 · 매수 기록 · 월별 실현 표를 나무증권 봇 장부로 채웁니다.
+            <p class="muted small">무매법.xlsx 의 현황 · 당일 주문 · 매수 기록을 나무증권 봇 장부로 채웁니다.
               주문표는 <b>엑셀 수식(V1: 평단×1.1 지정가 매도 · 1.15배 LOC · 평단 LOC · 추가 사다리)</b> 그대로이며,
               봇이 실제로 내는 주문(V4)과는 다를 수 있습니다.</p>
           </div>
@@ -484,11 +516,6 @@
         <div id="mumaStatus"><div class="empty">불러오는 중…</div></div>
         <h3 class="muma-h">종목별 당일 주문 · 매수 기록</h3>
         <div id="mumaBots"></div>
-        <h3 class="muma-h">월별 실현 손익 (USD)</h3>
-        <div id="mumaRealized"></div>
-        <h3 class="muma-h">사이클별 성과</h3>
-        <p class="muted small">첫 매수부터 전량 매도까지가 한 사이클입니다. 수익률 = 실현손익 ÷ 최대 투입금(원가 기준).</p>
-        <div id="mumaCycles"></div>
       </div>
     </section>
 
@@ -537,10 +564,10 @@
   </main>
 
   <footer class="foot">
-    빗썸 원화마켓 &amp; 나무증권 미국주식 ETF 지원 · 시세를 받지 못하면 봇은 판단을 보류합니다
+    나무증권 미국 3배 레버리지 ETF · 시세를 받지 못하면 봇은 판단을 보류합니다
   </footer>
 </div>
 
-<script src="/static/js/app.js?v=6.4.0"></script>
+<script src="/static/js/app.js?v=7.0.0"></script>
 </body>
 </html>
