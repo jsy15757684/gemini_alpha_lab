@@ -198,6 +198,7 @@ function readParams(prefix) {
       p.raoerTrendMode = $("bp_raoerTrendMode")?.value || "off";
       p.useMacroGear = $("bp_useMacroGear") ? $("bp_useMacroGear").checked : true;
       p.locMode = $("bp_locMode")?.value || "half_half";
+      p.compoundProfit = !!$("compoundProfit")?.checked;
     } else {
       p.strategyType = "quant_ai";
     }
@@ -370,6 +371,8 @@ async function deployBot() {
       summary.push(`1회분할금 : $${(Number($("botCapital").value || 0) / params.splitCount).toFixed(2)} (고정) · 기어 · AI 안 씀`);
     } else {
       if (isStock) summary.push(`매크로 기어: ${params.useMacroGear ? "켬 (목표·배수를 국면이 덮어씀)" : "끔"}`);
+      if (params.compoundProfit) summary.push(params.raoerVersion === "v1"
+        ? "복리 : 켬 (익절 뒤 운용자본을 그때 현금으로)" : "복리 : V4 는 원래 잔금비례라 영향 없음");
       }
   }
   summary.push("");
@@ -468,6 +471,7 @@ function botCard(b) {
         <span class="bot-meta">${escapeHtml(meta)}</span>
       </div>
       <div class="inline">
+        ${b.strategyType === "raoer_infinite" ? `<button class="btn btn-ghost btn-sm" data-settings="${b.botId}">설정</button>` : ""}
         ${b.isRunning ? `<button class="btn btn-ghost btn-sm" data-stop="${b.botId}">정지</button>` : ""}
         <button class="btn btn-ghost btn-sm" data-del="${b.botId}">삭제</button>
       </div>
@@ -533,6 +537,8 @@ function bindBotList(list, byId) {
       if (nowOpen) expandedLogs.add(id); else expandedLogs.delete(id);
       el.textContent = `${nowOpen ? "▾" : "▸"} 로그 ${box.children.length}줄`;
     });
+  list.querySelectorAll("[data-settings]").forEach(el =>
+    el.onclick = () => openSettings(byId[el.dataset.settings] || {}));
   list.querySelectorAll("[data-stop]").forEach(el =>
     el.onclick = () => actOnBot("/api/bot/stop", el.dataset.stop,
       liquidationNotice(byId[el.dataset.stop] || {}, "정지"),
@@ -665,6 +671,58 @@ function requireTypedConfirm(b, action) {
     return false;
   }
   return true;
+}
+
+// 돌고 있는 봇의 버전 · 기어 · 익절 목표 · 복리 바꾸기 (장부는 그대로)
+let settingsBot = null;
+function openSettings(b) {
+  const dlg = $("settingsDlg");
+  if (!dlg || !b.botId) return;
+  settingsBot = b;
+  const p = b.params || {};
+  const excel = p.locMode === "excel";
+  $("sdCoin").textContent = `${b.coin || ""}`;
+  $("sdVersion").value = p.raoerVersion || b.raoerVersion || "v4";
+  $("sdVersion").disabled = excel;
+  $("sdTp").value = p.targetProfitPct ?? 10;
+  $("sdGear").checked = !!p.useMacroGear;
+  $("sdGear").disabled = excel;
+  $("sdGearNote").textContent = excel ? "엑셀 방식은 목표 · 1회분할금이 고정이라 기어를 쓰지 않습니다"
+    : "켜면 국면이 목표 · 매수 배수를 덮어씁니다";
+  $("sdCompound").checked = !!p.compoundProfit;
+  const seed = Number(b.seedKrw || b.initialKrw || 0), init = Number(b.initialKrw || 0);
+  $("sdSeed").innerHTML = seed && Math.abs(seed - init) > 0.005
+    ? `운용자본 <b>${usd(seed)}</b> <span class="muted">(처음 ${usd(init)} · 복리로 바뀜)</span>`
+    : `운용자본 <b>${usd(init)}</b> <span class="muted">· 1회분 ${usd(init / Number(b.splitCount || p.splitCount || 40))}</span>`;
+  setAlert($("sdMsg"), "", "");
+  $("sdSave").disabled = false;
+  dlg.showModal();
+}
+
+async function saveSettings() {
+  const b = settingsBot;
+  if (!b) return;
+  const p = b.params || {};
+  const body = { botId: b.botId };
+  const v = $("sdVersion").value, tp = parseFloat($("sdTp").value), gear = $("sdGear").checked, cp = $("sdCompound").checked;
+  if (v !== (p.raoerVersion || "v4")) body.raoerVersion = v;
+  if (!isNaN(tp) && tp !== Number(p.targetProfitPct)) body.targetProfitPct = tp;
+  if (gear !== !!p.useMacroGear) body.useMacroGear = gear;
+  if (cp !== !!p.compoundProfit) body.compoundProfit = cp;
+  if (Object.keys(body).length === 1) { setAlert($("sdMsg"), "바뀐 것이 없습니다.", "warn"); return; }
+  const live = b.mode === "LIVE";
+  if (live && !confirm(`실전 봇 ${b.coin} 의 설정을 바꿉니다. 계속할까요?`)) return;
+  $("sdSave").disabled = true;
+  try {
+    const r = await api("/api/bot/settings", { method: "POST", headers: { "Content-Type": "application/json" },
+                                               body: JSON.stringify(body) });
+    setAlert($("sdMsg"), r.desc ? `바꿨습니다 — ${r.desc}` : "바뀐 것이 없습니다.", "ok");
+    await loadBots();
+    setTimeout(() => $("settingsDlg")?.close(), 1200);
+  } catch (e) {
+    setAlert($("sdMsg"), e.message, "danger");
+    $("sdSave").disabled = false;
+  }
 }
 
 async function actOnBot(url, botId, message, bot) {
@@ -1880,6 +1938,7 @@ async function boot() {
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
+  $("sdSave")?.addEventListener("click", saveSettings);
   $("authForm").addEventListener("submit", handleLogin);
   $("authPassword").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); handleLogin(e); } });
   if ($("togglePwBtn")) {

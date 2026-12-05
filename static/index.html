@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;600&display=swap">
-<link rel="stylesheet" href="/static/css/style.css?v=6.0.0">
+<link rel="stylesheet" href="/static/css/style.css?v=6.1.0">
 </head>
 <body>
 
@@ -184,6 +184,11 @@
                   🚀 <b>3단(강세)</b>: 목표익절률 +12% 상향 · 🔄 <b>2단(중립)</b>: 표준 매매 · 🛡️ <b>1단(약세/위기)</b>: 매수금 50% 축소로 80회분 생존 총알 비축.
                 </p>
               </div>
+
+              <label id="compoundField" style="display:flex; align-items:center; gap:8px; margin-top:10px; cursor:pointer; font-size:0.88rem;">
+                <input type="checkbox" id="compoundProfit" style="width:16px; height:16px;">
+                <span>📈 <b>복리</b> (V1 · 엑셀 방식) — 사이클을 익절로 마칠 때마다 운용자본을 그때 현금으로 맞춰 1회분할금을 키웁니다</span>
+              </label>
 
               <p class="muted small" style="margin-top: 8px;">💡 원금을 N회로 쪼개어 매 캔들마다 분할매수하고 목표 수익률 도달 시 전량 익절합니다.</p>
             </div>
@@ -563,11 +568,34 @@
     </section>
   </main>
 
+  <dialog id="settingsDlg" class="dlg">
+    <form method="dialog" id="settingsForm">
+      <h3 style="margin:0 0 .3rem">봇 설정 바꾸기 <span class="muted" id="sdCoin"></span></h3>
+      <p class="muted small" style="margin:0 0 .8rem">장부(보유 · 평단 · 회차 · 실현손익)는 그대로 둡니다. 오늘 LOC 가 걸려 있으면
+        장 마감 정산 뒤(마감 5분 뒤부터 다음 장 시작 전까지)에만 바꿀 수 있습니다.</p>
+      <label class="dlg-row"><span>버전</span>
+        <select class="input" id="sdVersion"><option value="v1">V1 — 고정 1회분 (운용자본 ÷ 분할)</option>
+          <option value="v4">V4 — 잔금비례 (남은 현금 ÷ 남은 회차)</option></select></label>
+      <label class="dlg-row"><span>익절 목표 (%)</span>
+        <input class="input" type="number" id="sdTp" min="0.5" max="100" step="0.5"></label>
+      <label class="dlg-row"><span>매크로 기어</span>
+        <span><input type="checkbox" id="sdGear"> <span class="muted small" id="sdGearNote">켜면 국면이 목표 · 매수 배수를 덮어씁니다</span></span></label>
+      <label class="dlg-row"><span>복리</span>
+        <span><input type="checkbox" id="sdCompound"> <span class="muted small">V1 · 엑셀 방식에서 익절 뒤 운용자본을 그때 현금으로</span></span></label>
+      <p class="small" id="sdSeed" style="margin:.4rem 0 0"></p>
+      <div id="sdMsg" class="small" style="min-height:1.2em; margin:.6rem 0"></div>
+      <div class="inline" style="justify-content:flex-end; gap:.5rem">
+        <button class="btn btn-ghost btn-sm" value="cancel" formnovalidate>닫기</button>
+        <button class="btn btn-primary btn-sm" id="sdSave" type="button">저장</button>
+      </div>
+    </form>
+  </dialog>
+
   <footer class="foot">
     나무증권 미국 3배 레버리지 ETF · 시세를 받지 못하면 봇은 판단을 보류합니다
   </footer>
 </div>
 
-<script src="/static/js/app.js?v=7.0.0"></script>
+<script src="/static/js/app.js?v=7.1.0"></script>
 </body>
 </html>

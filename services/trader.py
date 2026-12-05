@@ -17,7 +17,7 @@ import time
 import uuid
 import logging
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
@@ -97,6 +97,12 @@ SETTLE_RETRY_SEC = env_float("APP_SETTLE_RETRY_SEC", 1800.0)
 # 시세가 지정가 근처면 SELL_CHECK_NEAR_SEC, 멀면 SELL_CHECK_FAR_SEC (조회 건수를 아낀다).
 SELL_CHECK_NEAR_SEC = env_float("APP_SELL_CHECK_NEAR_SEC", 60.0)
 SELL_CHECK_FAR_SEC = env_float("APP_SELL_CHECK_FAR_SEC", 900.0)
+# 앱에서 직접 매매하느라 취소된 봇 주문을 다시 낸다 (나무증권 24174: 반대 주문이 걸려 있으면 새 주문 거부).
+# CANCEL_WATCH_SEC 마다 오늘 LOC 가 살아 있는지 한 번에 조회하고, 취소를 보면 CANCEL_GRACE_SEC
+# (직접 매매를 마칠 시간) 뒤에 같은 주문을 다시 낸다. 한 주문은 세션당 CANCEL_REPLACE_MAX 번까지만.
+CANCEL_WATCH_SEC = env_float("APP_CANCEL_WATCH_SEC", 300.0)
+CANCEL_GRACE_SEC = env_float("APP_CANCEL_GRACE_SEC", 600.0)
+CANCEL_REPLACE_MAX = int(env_float("APP_CANCEL_REPLACE_MAX", 2))
 
 
 class LiquidationFailed(Exception):
@@ -126,6 +132,8 @@ class TradingBot:
         self.coin_name = NAMUH_STOCKS.get(self.coin, {}).get("name", self.coin)
 
         self.initial_krw = float(capital_krw)
+        # 복리(compoundProfit)로 바뀐 운용자본. None 이면 처음 넣은 돈(initial_krw) — 수익률 기준은 그대로 둔다.
+        self.seed_krw: Optional[float] = None
         self.params = params
         self.namuh_account = namuh_account
 
@@ -181,6 +189,8 @@ class TradingBot:
         self.sell_session: Optional[str] = None        # 그 매도를 건 미국 세션 (하루 한 번)
         self._sell_check_at = 0.0
         self._sell_retry_after = 0.0
+        self._sell_replaced: Dict[str, int] = {}       # {세션: 취소된 지정가 매도를 다시 건 횟수}
+        self._cancel_check_at = 0.0                    # 다음 LOC 취소 확인 시각
         self.quarter_session: Optional[str] = None     # 쿼터손절 · 소진 스플릿을 한 미국 세션 (하루 한 번)
         self._settle_wait: Dict[str, float] = {}       # {세션: 체결내역을 처음 못 읽은 시각}
         self._settle_wait_logged = False
@@ -261,10 +271,10 @@ class TradingBot:
         
         if self.params.strategyType == "raoer_infinite":
             v_title = "라오어 V4.0" if self.params.raoerVersion == "v4" else "라오어 V1.0"
-            formula_desc = "잔금비례: 잔여현금 ÷ 잔여회차" if self.params.raoerVersion == "v4" else f"고정 1회 {self.initial_krw / self.params.splitCount:,.2f}{curr_lbl}"
+            formula_desc = "잔금비례: 잔여현금 ÷ 잔여회차" if self.params.raoerVersion == "v4" else f"고정 1회 {self._seed() / self.params.splitCount:,.2f}{curr_lbl}"
             if self._excel():
                 self.log("INFO", f"🔄 [무매법 엑셀 방식] {self.params.splitCount}분할 · 1회분할금 "
-                                 f"${self.initial_krw / self.params.splitCount:,.2f} 고정 · 1.15 LOC + 평단 LOC · "
+                                 f"${self._seed() / self.params.splitCount:,.2f} 고정 · 1.15 LOC + 평단 LOC · "
                                  f"평단 +{self.params.targetProfitPct}% 전량 매도 · 40회/현금 소진 때 "
                                  + ("매일 1회분 스플릿(장중 매도 → 종가 재매수)" if self.params.exhaustMode == "split"
                                     else f"쿼터손절 {self.params.quarterCutPct:.0f}%") + " (기어 없음)")
@@ -402,6 +412,11 @@ class TradingBot:
                             self._settle_pending_loc()
                         except Exception as e:
                             logger.warning(f"[{self.bot_id}] LOC 정산 실패: {e}")
+                    if self.mode == "LIVE" and self.pending_orders:
+                        try:
+                            self._watch_cancels()
+                        except Exception as e:
+                            logger.warning(f"[{self.bot_id}] 취소 주문 확인 실패: {e}")
                     # 결과를 모르는 주문이 있으면 아무 주문도 내지 않는다 (두 번 사지 않게)
                     if self.mode == "LIVE" and self.order_hold and self._order_hold_active():
                         time.sleep(poll)
@@ -513,7 +528,7 @@ class TradingBot:
                             else:
                                 base_chunk_krw = self.cash / rem_turns
                         else:
-                            base_chunk_krw = self.initial_krw / self.params.splitCount
+                            base_chunk_krw = self._seed() / self.params.splitCount
                         sizing_mult = 1.0
                         ai_reason = ""
                         if self.params.useMacroGear and self.last_macro_regime:
@@ -548,7 +563,7 @@ class TradingBot:
                         # 1회 매수금 상한. V4 잔금비례가 후반에 눈덩이처럼 커지는
                         # 것을 막는다 (실측: 0.5x 지속 시 마지막 회차가 기본
                         # 분할금의 3.6배). 상한은 AI 배수 상한과 같은 값이다.
-                        cap = self.params.raoer_chunk_cap(self.initial_krw)
+                        cap = self.params.raoer_chunk_cap(self._seed())
                         cap_note = ""
                         if chunk_krw > cap:
                             cap_note = (f" [1회 상한 {cap:,.0f}원 적용 · "
@@ -847,6 +862,57 @@ class TradingBot:
         """하루 한 번 LOC 로 사는 방식 (원전 반반 · 엑셀) — 거래일 단위로 움직인다."""
         return self.broker == "namuh" and self.params.locMode in ("half_half", "excel")
 
+    def _seed(self) -> float:
+        """1회분할금의 기준 운용자본 — 복리로 바뀌었으면 그 값, 아니면 처음 넣은 돈."""
+        return float(self.seed_krw) if self.seed_krw and self.seed_krw > 0 else self.initial_krw
+
+    SETTING_KEYS = ("raoerVersion", "useMacroGear", "targetProfitPct", "compoundProfit")
+    SETTING_LABELS = {"raoerVersion": "버전", "useMacroGear": "매크로 기어", "targetProfitPct": "익절 목표",
+                      "compoundProfit": "복리"}
+
+    def update_settings(self, changes: Dict[str, Any]) -> Dict[str, Any]:
+        """돌고 있는 봇의 버전(V1/V4) · 매크로 기어 · 익절 목표 · 복리를 장부를 그대로 둔 채 바꾼다.
+
+        예전에는 봇을 지우고 새로 만들어야 했다 — 회차 · 평단 · 실현손익 장부가 끊겼다.
+        오늘 LOC 가 걸려 있으면 바꾸지 않는다 (그 주문은 옛 설정으로 계산됐고, 정산도 그 기준이다).
+        """
+        with self._order_lock:
+            if self.params.strategyType != "raoer_infinite":
+                raise ValueError("무한매수 봇만 설정을 바꿀 수 있습니다.")
+            if self.order_hold or self._inflight:
+                raise ValueError("결과를 모르는 주문이 있어 지금은 바꿀 수 없습니다 — 확인된 뒤에 다시 하세요.")
+            if self.pending_orders:
+                raise ValueError("오늘 LOC 주문이 걸려 있어 지금은 바꿀 수 없습니다 — 장 마감 정산 뒤"
+                                 "(마감 5분 뒤부터 다음 장 시작 전까지) 바꿀 수 있습니다.")
+            d = self.params.to_dict()
+            for k in self.SETTING_KEYS:
+                if changes.get(k) is not None:
+                    d[k] = changes[k]
+            new = StrategyParams.from_dict(d)
+            diff = [(k, getattr(self.params, k), getattr(new, k)) for k in self.SETTING_KEYS
+                    if getattr(self.params, k) != getattr(new, k)]
+            if not diff:
+                return {"changed": []}
+            tp_changed = any(k in ("targetProfitPct", "useMacroGear") for k, _, _ in diff)
+            if tp_changed and self.sell_order and self.namuh_account:
+                if not self._withdraw_sell_order("설정 변경 — 새 익절 목표로 다시 겁니다"):
+                    raise ValueError("걸어 둔 지정가 매도를 취소하지 못해 바꾸지 않았습니다 — 잠시 뒤 다시 하세요.")
+            self.params = new
+            if tp_changed:
+                self.sell_session = None              # 새 목표로 다시 건다 (장 중이면 다음 확인 때)
+                self._sell_retry_after = 0.0
+
+            def show(k, v):
+                if k == "raoerVersion":
+                    return str(v).upper()
+                if k == "targetProfitPct":
+                    return f"{float(v):g}%"
+                return "켬" if v else "끔"
+            desc = " · ".join(f"{self.SETTING_LABELS[k]} {show(k, a)} → {show(k, b)}" for k, a, b in diff)
+            self.log("INFO", f"설정 변경: {desc} (장부 · 회차 {self.pos.turn} · 평단 그대로)")
+            self._persist()
+            return {"changed": [{"key": k, "from": a, "to": b} for k, a, b in diff], "desc": desc}
+
     def _resting_sell(self) -> bool:
         """익절 지정가 매도를 장 시작 때 걸어 둔다 — 실계좌 LOC 방식 (2026-12-02 반반 LOC 로 넓혔다)."""
         return self.mode == "LIVE" and self._loc_mode()
@@ -872,7 +938,7 @@ class TradingBot:
         봇 현금으로 '전부 체결될 때' 의 금액을 낼 수 있어야 한다. 모자라면 평단 LOC,
         1.15 LOC 순으로 덜어낸다 (엑셀은 현금 검사가 없다 — 사람이 봤다).
         """
-        plan = muma_sheet.order_plan(self.initial_krw, self.pos.units, self.pos.entryPrice, price,
+        plan = muma_sheet.order_plan(self._seed(), self.pos.units, self.pos.entryPrice, price,
                                      self.params.splitCount, self.params.targetProfitPct)
         legs = [{"leg": b["leg"], "units": int(b["units"]), "limit": round(float(b["price"]), 2)}
                 for b in plan["buys"] if int(b["units"]) > 0]
@@ -1075,7 +1141,7 @@ class TradingBot:
         """
         if price <= 0 or self.pos.units < 2:
             return                              # 1주뿐이면 나눠 팔 수 없다 (소수점 매도 불가)
-        unit = self.initial_krw / max(1, self.params.splitCount)
+        unit = self._seed() / max(1, self.params.splitCount)
         n = max(1, int(muma_sheet.xround(unit / price)))
         n = min(n, int(self.pos.units) - 1)
         pnl_pct = (price - self.pos.entryPrice) / self.pos.entryPrice * 100.0 if self.pos.entryPrice > 0 else 0.0
@@ -1149,6 +1215,22 @@ class TradingBot:
                     f"지정가 매도 일부 체결 {new:g}주 @ ${px:,.2f} — 남은 {self.pos.units - new:g}주는 "
                     f"주문이 그대로 걸려 있습니다 | 사유: {reason}"))
         done = float(f["qty"]) >= so["units"] - 1e-9 or not self.pos.open
+        if not done and not final and namuh.NamuhAccount.is_canceled(f, so["units"]):
+            # 앱에서 직접 매매하느라 취소했다 — 잠시 뒤 (남은 수량으로) 다시 건다. 세션당 횟수 제한.
+            sess = so.get("session") or ""
+            n = self._sell_replaced.get(sess, 0)
+            self.sell_order = None
+            if n < CANCEL_REPLACE_MAX:
+                self._sell_replaced = {sess: n + 1}
+                self.sell_session = None
+                self._sell_retry_after = time.time() + CANCEL_GRACE_SEC
+                self.log("WARNING", f"지정가 매도 {so['orderId']} 가 취소됐습니다 (앱에서 직접 매매한 것으로 보입니다) — "
+                                    f"{CANCEL_GRACE_SEC / 60:.0f}분 뒤 다시 겁니다 ({n + 1}/{CANCEL_REPLACE_MAX}).")
+            else:
+                self.log("WARNING", f"지정가 매도 {so['orderId']} 가 또 취소됐습니다 — 오늘은 더 걸지 않습니다 "
+                                    f"(다시 건 횟수 {n}/{CANCEL_REPLACE_MAX}). 다음 세션에 새로 겁니다.")
+            self._persist()
+            return
         if done or final:
             if not done:
                 try:                             # 그날만 유효한 주문이라 이미 없을 수 있다 — 실패해도 된다
@@ -1303,6 +1385,91 @@ class TradingBot:
                         "실계좌에서만 동작합니다. 모의 검증은 '반반 지정가' 모드로 하세요.")
             self.last_decision = f"LOC 접수 거부 · 오늘은 다시 시도하지 않습니다{hint}"
             self.log("WARNING", f"LOC 접수가 거부돼 오늘 세션을 종료합니다: {why}{hint}")
+        self._persist()
+
+    @_order_locked(buy=True)
+    def _watch_cancels(self) -> None:
+        """오늘 걸어 둔 매수 LOC 가 앱에서 취소됐으면, 잠시 뒤 LOC 접수 마감 전까지 같은 주문을 다시 낸다.
+
+        같은 종목을 앱에서 직접 매매하려면 봇 주문을 먼저 취소해야 한다 (나무증권 24174).
+        예전에는 그날 봇 매수가 그대로 사라졌다 — 회차가 하루 밀리고, 정산 때야 알았다.
+        """
+        if not (self.namuh_account and self.namuh_account.configured):
+            return
+        if self.order_hold or self._stop_requested:
+            return
+        from services import market_schedule as ms
+        win = ms.loc_window()
+        if not win.get("in"):
+            return
+        now = time.time()
+        cur = [o for o in self.pending_orders if o.get("session") == win["sessionDate"]]
+        if not cur:
+            return
+        due = [o for o in cur if o.get("retryAt") and now >= float(o["retryAt"])]
+        if now < self._cancel_check_at and not due:
+            return
+        if now >= self._cancel_check_at:
+            self._cancel_check_at = now + CANCEL_WATCH_SEC
+            live = [o for o in cur if not o.get("retryAt") and not o.get("gaveUp")]
+            if live:
+                try:
+                    st = self.namuh_account.order_statuses([o.get("orderId") for o in live])
+                except Exception as e:
+                    self.log("WARNING", f"봇 LOC 취소 여부 확인 실패 — {CANCEL_WATCH_SEC / 60:.0f}분 뒤 다시 봅니다: {e}")
+                    st = {}
+                changed = False
+                for o in live:
+                    try:
+                        oid = int(str(o.get("orderId")))
+                    except (TypeError, ValueError):
+                        continue
+                    if not namuh.NamuhAccount.is_canceled(st.get(oid), o.get("units") or 0):
+                        continue
+                    changed = True
+                    n = int(o.get("replaced") or 0)
+                    if n >= CANCEL_REPLACE_MAX:
+                        o["gaveUp"] = True
+                        self.log("WARNING", f"LOC {o.get('leg')} {o.get('units')}주 @${o.get('limit')} (주문번호 {oid}) 가 "
+                                            f"또 취소됐습니다 — 오늘은 더 내지 않습니다 ({n}/{CANCEL_REPLACE_MAX}).")
+                    else:
+                        o["retryAt"] = now + CANCEL_GRACE_SEC
+                        self.log("WARNING", f"LOC {o.get('leg')} {o.get('units')}주 @${o.get('limit')} (주문번호 {oid}) 가 "
+                                            f"취소됐습니다 (앱에서 직접 매매한 것으로 보입니다) — {CANCEL_GRACE_SEC / 60:.0f}분 뒤 "
+                                            f"LOC 접수 마감 전까지 다시 냅니다.")
+                if changed:
+                    self._persist()
+            due = [o for o in cur if o.get("retryAt") and now >= float(o["retryAt"])]
+        if not due:
+            return
+        cap = None
+        if self.sell_order and float(self.sell_order.get("limit") or 0) > 0:
+            cap = round(float(self.sell_order["limit"]) - 0.01, 2)   # 걸린 매도보다 비싼 매수는 거부된다 (24174)
+        for o in due:
+            if self.order_hold:
+                break                                   # 앞 주문의 결과를 모른다 — 더 내지 않는다
+            limit = float(o.get("limit") or 0)
+            if cap is not None:
+                limit = min(limit, cap)
+            try:
+                res = self._nh_buy(self.coin, units=o["units"], order_type=namuh.ORD_LOC,
+                                   limit_price=limit, await_fill=False)
+            except namuh.OrderUnknown:
+                break                                   # _nh_buy 가 order_hold 를 걸었다
+            except namuh.NamuhError as e:
+                o["retryAt"] = now + CANCEL_WATCH_SEC
+                self.log("WARNING", f"LOC {o.get('leg')} 다시 내기 실패 — {CANCEL_WATCH_SEC / 60:.0f}분 뒤 다시 해 봅니다 "
+                                    f"(앱에 반대 주문이 걸려 있으면 거부됩니다): {e.message}")
+                continue
+            finally:
+                self._fills = []
+            old_id = o.get("orderId")
+            o["orderId"] = res.get("orderId")
+            o["limit"] = limit
+            o["replaced"] = int(o.get("replaced") or 0) + 1
+            o.pop("retryAt", None)
+            self.log("ORDER", f"취소된 LOC 다시 접수 {o.get('leg')} ${limit:,.2f} × {o['units']}주 "
+                              f"(주문번호 {old_id} → {o['orderId']} · {o['replaced']}/{CANCEL_REPLACE_MAX})")
         self._persist()
 
     @_order_locked(buy=False)
@@ -1828,6 +1995,11 @@ class TradingBot:
 
         p_str = f"{price:,.2f}$" if self.currency == "USD" else f"{price:,.0f}원"
         pnl_str = f"{pnl:+,.2f}$" if self.currency == "USD" else f"{pnl:+,.0f}원"
+        if self.params.compoundProfit and (self.params.raoerVersion == "v1" or self._excel()) and self.cash > 0:
+            before = self._seed()
+            self.seed_krw = round(self.cash, 2)
+            self.log("INFO", f"복리: 운용자본 {before:,.2f} → {self.seed_krw:,.2f} "
+                             f"(1회분할금 {before / self.params.splitCount:,.2f} → {self.seed_krw / self.params.splitCount:,.2f})")
         self.log("SELL", f"전량 매도 {units:.4f} {self.coin} @ {p_str} | "
                          f"손익 {pnl_str} ({pnl_pct:+.2f}%) | 사유: {reason}")
         self._persist()
@@ -1925,7 +2097,7 @@ class TradingBot:
         """디스크에 저장할 최소 상태. 로그와 지표는 저장하지 않는다(재계산 가능)."""
         return {
             "botId": self.bot_id, "coin": self.coin, "interval": self.interval,
-            "mode": self.mode, "initialKrw": self.initial_krw,
+            "mode": self.mode, "initialKrw": self.initial_krw, "seedKrw": self.seed_krw,
             "broker": self.broker, "market": self.market, "currency": self.currency,
             "params": self.params.to_dict(),
             "cash": self.cash,
@@ -1962,6 +2134,7 @@ class TradingBot:
                   namuh_account=namuh_account)
         bot.cash = float(d.get("cash", d["initialKrw"]))
         bot.budget_carryover = float(d.get("budgetCarryover", 0.0))
+        bot.seed_krw = float(d["seedKrw"]) if d.get("seedKrw") else None
         # 취소 API 가 없어 봇이 꺼져도 주문은 거래소에 살아 있다.
         # 이 두 줄을 빼먹으면 재시작 뒤 같은 세션에 주문을 또 내고,
         # 이미 체결된 것을 영영 정산하지 못한다.
@@ -2002,9 +2175,13 @@ class TradingBot:
 
     # ── 상태 ──
     def _outlook(self, price: float) -> Optional[Dict[str, Any]]:
-        """40회 소진 미리 보기. 기준일은 마지막으로 끝난 미국장(정산 21:05 UTC 무렵) — 그 전이면 전날."""
+        """40회 소진 미리 보기. 기준일은 마지막으로 끝난 미국장 — 오늘 장 정산 전이면 전날 (반일장은 13:05 ET 정산)."""
         try:
-            last_session = (datetime.now(timezone.utc) - timedelta(hours=21, minutes=10)).date()
+            from services import market_schedule as ms
+            win = ms.loc_window()
+            last_session = date.fromisoformat(win["sessionDate"])
+            if not win.get("pastClose"):
+                last_session -= timedelta(days=1)
             pnl = (price - self.pos.entryPrice) / self.pos.entryPrice * 100.0 \
                 if self.pos.open and self.pos.entryPrice > 0 and price > 0 else None
             hist = list(self.trade_history)          # 락을 잡지 않는다 — 상태 조회가 봇 락을 기다리지 않게
@@ -2057,6 +2234,7 @@ class TradingBot:
             "isRunning": self.is_running,
             "createdAt": self.created_at,
             "initialKrw": round(self.initial_krw, 2 if self.currency == "USD" else 0),
+            "seedKrw": round(self._seed(), 2),
             "equityKrw": round(equity, 2 if self.currency == "USD" else 0),
             "cashKrw": round(self.cash, 2 if self.currency == "USD" else 0),
             "budgetCarryover": round(self.budget_carryover, 2),
@@ -2210,6 +2388,12 @@ class BotManager:
         del self.bots[bot_id]
         self.persist()
         return True
+
+    def update_settings(self, bot_id: str, changes: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        b = self.get(bot_id)
+        if not b:
+            return None
+        return b.update_settings(changes)
 
     def all_status(self) -> List[Dict[str, Any]]:
         return [b.status() for b in self.bots.values()]

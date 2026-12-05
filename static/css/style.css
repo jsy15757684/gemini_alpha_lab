@@ -419,3 +419,10 @@ tr.muma-sum td{font-weight:700; background:var(--surface-2)}
   .topbar-right #logoutBtn{margin-left:auto}
   .card-head{flex-wrap:wrap}
 }
+
+/* 봇 설정 바꾸기 */
+.dlg{background:var(--surface); color:var(--text); border:1px solid var(--line); border-radius:12px;
+  padding:1.2rem 1.3rem; width:min(460px, 92vw)}
+.dlg::backdrop{background:rgba(0,0,0,.55)}
+.dlg-row{display:grid; grid-template-columns:7.5rem 1fr; align-items:center; gap:.6rem; margin:.45rem 0; font-size:.88rem}
+.dlg-row input[type=checkbox]{width:16px; height:16px; vertical-align:middle}

@@ -879,6 +879,24 @@ class NamuhAccount:
             want = int(str(order_id))
         except (TypeError, ValueError):
             return None
+        return self.order_statuses([want]).get(want)
+
+    def order_statuses(self, order_ids: List[Any]) -> Dict[int, Dict[str, Any]]:
+        """주문번호 여러 개의 체결 · 취소 상태를 날짜당 한 번의 조회로 본다 (order_fill 과 같은 형식).
+
+        봇 주문이 앱에서 취소됐는지 장중에 몇 분마다 살피는 데 쓴다 — 주문마다 조회하면
+        호출 한도(429)를 금방 태운다. 목록에 없는 주문번호는 결과에 넣지 않는다.
+        """
+        want = set()
+        for x in order_ids:
+            try:
+                want.add(int(str(x)))
+            except (TypeError, ValueError):
+                continue
+        found: Dict[int, Dict[str, Any]] = {}
+        cancels: Dict[int, Dict[str, Any]] = {}
+        if not want:
+            return found
         for dt in self._order_dates():
             res = _nh_post(f"{trade_base_url()}/gbstock/inquiry/v1/unexecuted", read=True, headers=self._headers(),
                            json={"Input_0": {"orr_dt": dt, "act_no": self.account_no, "oss_sby_dit_cd": "0",
@@ -889,24 +907,36 @@ class NamuhAccount:
                 raise NamuhError(f"주문체결내역 응답을 읽지 못했습니다 (HTTP {res.status_code})")
             if res.status_code != 200:
                 raise NamuhError(f"주문체결내역 조회 실패 ({body.get('rsp_cd')}): {body.get('rsp_msg')}", body)
-            cancel = None
             for r in body.get("Output_0") or []:
                 try:
                     orr, org = int(r.get("orr_no")), int(r.get("org_orr_no") or 0)
                 except (TypeError, ValueError):
                     continue
-                if orr == want:
-                    return {"qty": float(r.get("cns_qty") or 0), "price": float(r.get("cns_pr") or 0),
-                            "unfilled": float(r.get("ny_cns_orr_qty") or 0), "canceled": float(r.get("can_qty") or 0),
-                            "limit": float(r.get("fc_orr_uit_pr") or 0), "date": str(r.get("orr_dt") or dt)}
-                if org == want and str(r.get("cor_can_dit_cd") or "") == "2":
+                if orr in want and orr not in found:
+                    found[orr] = {"qty": float(r.get("cns_qty") or 0), "price": float(r.get("cns_pr") or 0),
+                                  "unfilled": float(r.get("ny_cns_orr_qty") or 0),
+                                  "canceled": float(r.get("can_qty") or 0),
+                                  "limit": float(r.get("fc_orr_uit_pr") or 0), "date": str(r.get("orr_dt") or dt)}
+                if org in want and str(r.get("cor_can_dit_cd") or "") == "2" and org not in cancels:
                     # 앱 등에서 취소하면 원주문 줄이 목록에서 빠지고 '취소' 줄(org_orr_no = 원주문)만 남는다
                     # (2026-10-30 SOXL: LOC 5건 · 지정가 매도 1건). 원주문 줄이 없으면 체결 0 · 전량 취소로 본다.
-                    cancel = {"qty": 0.0, "price": 0.0, "unfilled": 0.0, "canceled": float(r.get("orr_qty") or 0),
-                              "limit": 0.0, "date": str(r.get("orr_dt") or dt), "canceledBy": str(orr)}
-            if cancel:
-                return cancel
-        return None
+                    cancels[org] = {"qty": 0.0, "price": 0.0, "unfilled": 0.0, "canceled": float(r.get("orr_qty") or 0),
+                                    "limit": 0.0, "date": str(r.get("orr_dt") or dt), "canceledBy": str(orr)}
+            if want <= set(found):
+                break
+        for org, c in cancels.items():
+            found.setdefault(org, c)
+        return found
+
+    @staticmethod
+    def is_canceled(st: Optional[Dict[str, Any]], units: float) -> bool:
+        """이 주문이 (체결 없이 남은 몫까지) 취소돼 더는 거래소에 살아 있지 않은가."""
+        if not st:
+            return False
+        if st.get("canceledBy"):
+            return True
+        return float(st.get("unfilled") or 0) <= 0 and float(st.get("canceled") or 0) > 0 \
+            and float(st.get("qty") or 0) < float(units) - 1e-9
 
     def _fill_price(self, order_id: Any, filled: float) -> Optional[float]:
         """체결된 주문의 실제 체결가. 못 찾으면 None (호출부는 주문 판단 시세로 적는다)."""

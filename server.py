@@ -314,6 +314,14 @@ class BotIdRequest(BaseModel):
     botId: str
 
 
+class BotSettingsRequest(BaseModel):
+    botId: str
+    raoerVersion: Optional[str] = None
+    useMacroGear: Optional[bool] = None
+    targetProfitPct: Optional[float] = None
+    compoundProfit: Optional[bool] = None
+
+
 def _worker_or_raise(method: str, path: str, payload: Any = None, timeout: float = 90.0) -> Any:
     """워커 응답을 그대로 돌려주고, 실패는 같은 상태코드로 올린다."""
     try:
@@ -466,6 +474,24 @@ def stop_bot(req: BotIdRequest):
     if not stopped:
         raise HTTPException(404, f"봇을 찾을 수 없습니다: {req.botId}")
     return {"success": True, "botId": req.botId}
+
+
+@app.post("/api/bot/settings")
+def bot_settings(req: BotSettingsRequest):
+    """돌고 있는 봇의 버전 · 매크로 기어 · 익절 목표 · 복리를 장부를 그대로 둔 채 바꾼다."""
+    if roles.ROLE == "crypto" and not bot_manager.get(req.botId):
+        return _worker_or_raise("POST", "/api/bot/settings", req.dict())
+    if req.raoerVersion is not None and req.raoerVersion not in ("v1", "v4"):
+        raise HTTPException(400, "버전은 v1 또는 v4 입니다.")
+    if req.targetProfitPct is not None and not (math.isfinite(req.targetProfitPct) and 0.5 <= req.targetProfitPct <= 100):
+        raise HTTPException(400, "익절 목표는 0.5 ~ 100% 입니다.")
+    try:
+        r = bot_manager.update_settings(req.botId, req.dict(exclude={"botId"}))
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    if r is None:
+        raise HTTPException(404, f"봇을 찾을 수 없습니다: {req.botId}")
+    return {"success": True, "botId": req.botId, **r}
 
 
 @app.post("/api/bot/delete")

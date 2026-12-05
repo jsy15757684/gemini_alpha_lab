@@ -47,6 +47,9 @@ class StrategyParams:
 
     # ── 매크로 국면 감지 적응형 변속 기어 (Macro Regime Adaptive Gear) ──
     useMacroGear: bool = True     # 나스닥(QQQ) 200일선 및 VIX 공포지수 기반 3단 변속 제어
+    # V1 · 엑셀 복리: 사이클(전량 익절)이 끝날 때마다 운용자본(1회분할금의 기준)을 그때 현금(=평가금)으로 맞춘다.
+    # V4 는 원래 잔여현금 ÷ 잔여회차라 따로 켤 필요가 없다.
+    compoundProfit: bool = False
 
     # ── 미국 주식 매수 체결 방식 ──
     #
