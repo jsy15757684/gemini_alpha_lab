@@ -469,8 +469,10 @@ function botCard(b) {
         <span class="bot-title">${escapeHtml(b.coinName)} <span class="muted">(${escapeHtml(b.coin)})</span></span>
         ${state}
         <span class="bot-meta">${escapeHtml(meta)}</span>
+        ${b.buyPaused ? `<span class="tag tag-paper" title="새 매수를 내지 않습니다 · 익절 매도와 쿼터 대응은 계속">⏸ 매수 멈춤</span>` : ""}
       </div>
       <div class="inline">
+        ${b.strategyType === "raoer_infinite" && b.isRunning ? `<button class="btn btn-ghost btn-sm" data-pause="${b.botId}" data-paused="${b.buyPaused ? 1 : 0}">${b.buyPaused ? "▶ 매수 재개" : "⏸ 매수 멈춤"}</button>` : ""}
         ${b.strategyType === "raoer_infinite" ? `<button class="btn btn-ghost btn-sm" data-settings="${b.botId}">설정</button>` : ""}
         ${b.isRunning ? `<button class="btn btn-ghost btn-sm" data-stop="${b.botId}">정지</button>` : ""}
         <button class="btn btn-ghost btn-sm" data-del="${b.botId}">삭제</button>
@@ -504,9 +506,32 @@ function botCard(b) {
     <div class="bot-decision" title="${escapeHtml(b.lastDecision || "-")}">
       ${escapeHtml(b.lastDecision || "-")}${extras.length ? `<span class="bot-extra">${escapeHtml(extras.join(" · "))}</span>` : ""}
     </div>
+    ${ledgerGapLine(b)}${previewLine(b)}
     <div class="log-toggle" data-logs="${b.botId}">${open ? "▾" : "▸"} 로그 ${(b.recentLogs || []).length}줄</div>
     <div class="logs${open ? "" : " collapsed"}" data-loglist="${b.botId}">${logs}</div>
   </div>`;
+}
+
+// 계좌 수량 < 봇 장부 — 봇이 산 주식을 앱에서 판 듯 (매도는 계좌에 있는 만큼만 건다)
+function ledgerGapLine(b) {
+  const g = b.ledgerGap;
+  if (!g) return "";
+  return `<div class="bot-decision down" style="white-space:normal">⚠️ 계좌 ${escapeHtml(b.coin)} ${g.account}주 &lt; 봇 장부 ${Number(g.ledger)}주
+    (${escapeHtml(g.at || "")}) — 봇이 산 주식을 앱에서 판 것으로 보입니다. 익절 매도는 계좌에 있는 ${g.account}주만 겁니다.</div>`;
+}
+
+// 오늘 밤 낼 주문 미리 보기 (접수 전이면 지금 시세 기준 예정)
+function previewLine(b) {
+  const o = b.orderPreview;
+  if (!o) return "";
+  const parts = [];
+  if (o.sell) parts.push(`매도 ${usd(o.sell.limit)} × ${Number(o.sell.units)}주${o.sell.live ? " (걸림)" : ""}`);
+  if (o.buys && o.buys.length)
+    parts.push("매수 " + o.buys.map(x => `${escapeHtml(String(x.leg))} ${usd(x.limit)} × ${x.units}주`).join(" + "));
+  if (o.note) parts.push(escapeHtml(o.note));
+  if (!parts.length) return "";
+  const head = o.placed ? "오늘 접수된 주문" : `다음 장 예정 <span class="muted">(현재가 ${usd(o.basis)} 기준 · 실제는 개장 시세로)</span>`;
+  return `<div class="bot-decision small" style="white-space:normal">📋 ${head}: ${parts.join(" · ")}</div>`;
 }
 
 // 40회 소진 미리 보기 — 남은 회차 · 지금 속도로 소진까지 · 평단 대비 손실 표시
@@ -537,6 +562,8 @@ function bindBotList(list, byId) {
       if (nowOpen) expandedLogs.add(id); else expandedLogs.delete(id);
       el.textContent = `${nowOpen ? "▾" : "▸"} 로그 ${box.children.length}줄`;
     });
+  list.querySelectorAll("[data-pause]").forEach(el =>
+    el.onclick = () => togglePause(byId[el.dataset.pause] || {}, el.dataset.paused !== "1"));
   list.querySelectorAll("[data-settings]").forEach(el =>
     el.onclick = () => openSettings(byId[el.dataset.settings] || {}));
   list.querySelectorAll("[data-stop]").forEach(el =>
@@ -673,6 +700,18 @@ function requireTypedConfirm(b, action) {
   return true;
 }
 
+async function togglePause(b, pause) {
+  const msg = pause
+    ? `${b.coin} 매수를 멈출까요?\n\n· 새 회차(첫 매수 포함)를 내지 않습니다 — 회차는 그대로 멈춰 있습니다.\n· 익절 매도와 40회 소진 쿼터 대응은 계속합니다.\n· 오늘 걸린 매수 LOC 는 취소할 수 있으면 취소합니다.`
+    : `${b.coin} 매수를 다시 시작할까요? 다음 장부터 ${Number(b.turn || 0) + 1}회차를 냅니다.`;
+  if (!confirm(msg)) return;
+  try {
+    await api("/api/bot/pause_buy", { method: "POST", headers: { "Content-Type": "application/json" },
+                                      body: JSON.stringify({ botId: b.botId, paused: pause }) });
+    await loadBots();
+  } catch (e) { alert(e.message); }
+}
+
 // 돌고 있는 봇의 버전 · 기어 · 익절 목표 · 복리 바꾸기 (장부는 그대로)
 let settingsBot = null;
 function openSettings(b) {
@@ -696,7 +735,43 @@ function openSettings(b) {
     : `운용자본 <b>${usd(init)}</b> <span class="muted">· 1회분 ${usd(init / Number(b.splitCount || p.splitCount || 40))}</span>`;
   setAlert($("sdMsg"), "", "");
   $("sdSave").disabled = false;
+  $("sdCompare").disabled = excel;
+  $("sdCmpBox").innerHTML = excel ? `<span class="muted small">과거 비교는 반반 LOC 방식만 지원합니다.</span>` : "";
   dlg.showModal();
+}
+
+async function compareSettings() {
+  const b = settingsBot;
+  if (!b) return;
+  const p = b.params || {};
+  const alt = { ...p, raoerVersion: $("sdVersion").value, targetProfitPct: parseFloat($("sdTp").value),
+                useMacroGear: $("sdGear").checked, compoundProfit: $("sdCompound").checked };
+  const box = $("sdCmpBox");
+  box.innerHTML = `<span class="muted small">과거 5년 시세로 돌리는 중…</span>`;
+  $("sdCompare").disabled = true;
+  try {
+    const r = await api("/api/backtest/compare", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ coin: b.coin, capital: Number(b.seedKrw || b.initialKrw || 0), years: 5, base: p, alt }) });
+    const a = r.results.base, c = r.results.alt;
+    const row = (k, f, better) => {
+      const d = c[f] - a[f];
+      const good = better === 0 || Math.abs(d) < 0.005 ? "" : ((better > 0 ? d > 0 : d < 0) ? "up" : "down");
+      return `<tr><td>${k}</td><td class="mono">${a[f]}</td><td class="mono ${good}">${c[f]}</td></tr>`;
+    };
+    box.innerHTML = `<div class="tbl-wrap" style="margin-top:.4rem"><table class="small" style="width:100%">
+      <thead><tr><th></th><th>지금 설정</th><th>바꿀 설정</th></tr></thead><tbody>
+      ${row("평균 수익률 %", "avgReturnPct", 1)}${row("중간값 %", "medianReturnPct", 1)}
+      ${row("최악 수익률 %", "worstReturnPct", 1)}${row("수익 난 구간 %", "winRatePct", 1)}
+      ${row("평균 최대낙폭 %", "avgMaxDrawdownPct", -1)}${row("최악 최대낙폭 %", "worstMaxDrawdownPct", -1)}
+      ${row("1년 평균 익절 횟수", "avgCycles", 0)}${row("쿼터 매도 겪은 구간 %", "quarterRunsPct", -1)}
+      </tbody></table></div>
+      <p class="muted small" style="margin:.35rem 0 0">${escapeHtml(r.coin)} ${escapeHtml(r.from)} ~ ${escapeHtml(r.to)} · 시작일을 ${r.stepDays}거래일씩 옮긴
+      1년 구간 ${a.runs}개 · 운용자본 ${usd(r.capital)} · 슬리피지·세금 없음. 과거 성적은 앞으로를 보장하지 않습니다.</p>`;
+  } catch (e) {
+    box.innerHTML = `<span class="down small">${escapeHtml(e.message)}</span>`;
+  } finally {
+    $("sdCompare").disabled = false;
+  }
 }
 
 async function saveSettings() {
@@ -1939,6 +2014,7 @@ async function boot() {
 
 document.addEventListener("DOMContentLoaded", async () => {
   $("sdSave")?.addEventListener("click", saveSettings);
+  $("sdCompare")?.addEventListener("click", compareSettings);
   $("authForm").addEventListener("submit", handleLogin);
   $("authPassword").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); handleLogin(e); } });
   if ($("togglePwBtn")) {

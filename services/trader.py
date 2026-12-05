@@ -191,6 +191,10 @@ class TradingBot:
         self._sell_retry_after = 0.0
         self._sell_replaced: Dict[str, int] = {}       # {세션: 취소된 지정가 매도를 다시 건 횟수}
         self._cancel_check_at = 0.0                    # 다음 LOC 취소 확인 시각
+        # 매수만 멈춤 — 새 회차(첫 매수 포함)를 내지 않는다. 익절 매도 · 쿼터 대응은 계속한다.
+        self.buy_paused = False
+        # 계좌 수량이 봇 장부보다 적다 (봇이 산 주식을 앱에서 판 듯) — {account, ledger, at}
+        self.ledger_gap: Optional[Dict[str, Any]] = None
         self.quarter_session: Optional[str] = None     # 쿼터손절 · 소진 스플릿을 한 미국 세션 (하루 한 번)
         self._settle_wait: Dict[str, float] = {}       # {세션: 체결내역을 처음 못 읽은 시각}
         self._settle_wait_logged = False
@@ -504,6 +508,21 @@ class TradingBot:
                     else:
                         buy_now = self._bar_gate(cur_bar_time)
 
+                    if buy_now and self.buy_paused and not (self.pos.open and self.pos.turn >= self.params.splitCount):
+                        # (40회 소진 쿼터 대응은 매도라 멈추지 않는다)
+                        # 매수만 멈춤 — 오늘 몫은 쓴 것으로 치고(다시 두드리지 않게) 회차는 그대로 둔다
+                        self._last_bar_time = cur_bar_time
+                        if self._us_daily():
+                            self.buy_session = self._ny_date()
+                        if loc_native:
+                            self.loc_session = _win["sessionDate"]
+                        self.last_decision = (f"⏸ 매수 멈춤 — 오늘 매수를 내지 않습니다 · 회차 그대로 "
+                                              f"{self.pos.turn}/{self.params.splitCount}"
+                                              + (" · 익절 매도는 계속" if self.pos.open else ""))
+                        self._persist()
+                        time.sleep(poll)
+                        continue
+
                     if buy_now:
                         self._last_bar_time = cur_bar_time
                         if self._us_daily():
@@ -518,65 +537,12 @@ class TradingBot:
                             self._place_excel_orders(price, _win["sessionDate"])
                             time.sleep(poll)
                             continue
-                        if self.params.raoerVersion == "v4":
-                            # V4.0 공식: 잔여 현금 / (N - T)
-                            # 미국 주식(USD)인 경우 이전 회차의 미체결 잔돈(budget_carryover)을 제외한 미배정 순수 현금 기준으로 분할
-                            rem_turns = max(1, self.params.splitCount - self.pos.turn)
-                            if self.currency == "USD":
-                                unalloc_cash = max(0.0, self.cash - self.budget_carryover)
-                                base_chunk_krw = unalloc_cash / rem_turns
-                            else:
-                                base_chunk_krw = self.cash / rem_turns
-                        else:
-                            base_chunk_krw = self._seed() / self.params.splitCount
-                        sizing_mult = 1.0
-                        ai_reason = ""
-                        if self.params.useMacroGear and self.last_macro_regime:
-                            gear_mult = float(self.last_macro_regime.get("sizingMultiplier", 1.0))
-                            sizing_mult *= gear_mult
-                            gear_name = self.last_macro_regime.get("gearName", "")
-                            ai_reason += f" [{gear_name} {gear_mult}x]"
-
-                        # 추세 조절. 판정 기준은 strategy.py 에 적어둔 대로 고정이고,
-                        # 백테스트(backtest._trend_of)와 같은 정의를 쓴다.
-                        #
-                        # 실측(검증 구간 288조합 · 국면 112구간): boost_up 은 급등장에서
-                        # +2.07%p 벌고 급락장에서 -2.39%p 잃는다. 낙폭도 급락장에서
-                        # 14.78% → 17.74% 로 커진다. 공짜 개선이 아니라 국면에 건 방향
-                        # 베팅이라, 기본값은 off 다.
-                        trend = ""
-                        if self.params.raoerTrendMode != "off":
-                            trend = _trend_of(bars, i, self.params)
-                            if self.params.raoerTrendMode == "pause_down" and trend == "down":
-                                self.last_decision = (
-                                    f"하락추세라 {self.pos.turn + 1}회차 매수를 쉽니다 "
-                                    f"(종가 {price:,.0f} < {self.params.slowMa}봉 평균, 평균선 하락){ai_reason}")
-                                self._persist()
-                                time.sleep(poll)
-                                continue
-                            if self.params.raoerTrendMode == "boost_up" and trend == "up":
-                                sizing_mult *= self.params.raoerMaxMultiplier
-                                ai_reason += f" [상승추세 {self.params.raoerMaxMultiplier}x]"
-
-                        chunk_krw = base_chunk_krw * sizing_mult
-
-                        # 1회 매수금 상한. V4 잔금비례가 후반에 눈덩이처럼 커지는
-                        # 것을 막는다 (실측: 0.5x 지속 시 마지막 회차가 기본
-                        # 분할금의 3.6배). 상한은 AI 배수 상한과 같은 값이다.
-                        cap = self.params.raoer_chunk_cap(self._seed())
-                        cap_note = ""
-                        if chunk_krw > cap:
-                            cap_note = (f" [1회 상한 {cap:,.0f}원 적용 · "
-                                        f"산출 {chunk_krw:,.0f}원]")
-                            chunk_krw = cap
-                        if self.params.raoerVersion == "v4":
-                            # 배수가 마지막 회차 몫까지 당겨 쓰지 않게 (SOL 39/40 · 현금 615원)
-                            min_order = 10.0 if self.currency == "USD" else 5000.0
-                            avail = (max(0.0, self.cash - self.budget_carryover)
-                                     if self.currency == "USD" else self.cash)
-                            chunk_krw, keep_note = StrategyParams.raoer_reserve(
-                                chunk_krw, avail, max(1, self.params.splitCount - self.pos.turn), min_order)
-                            cap_note += keep_note
+                        ck = self._raoer_chunk(bars, i)
+                        if ck is None:
+                            self._persist()
+                            time.sleep(poll)
+                            continue
+                        chunk_krw, ai_reason, cap_note = ck
 
                         version_tag = " [V4]" if self.params.raoerVersion == "v4" else ""
                         # 코인: 회차가 남았어도 현금이 최소 주문(5,000원)보다 적으면 더 살 수 없다 — 40회 소진과
@@ -818,6 +784,73 @@ class TradingBot:
     # 잔고 변화로 정산한다. 그 사이 봇이 꺼져도 주문은 거래소에 살아
     # 있으므로 pending_orders 를 디스크에 남긴다 (취소 API 가 없다).
 
+    def _raoer_chunk(self, bars: Optional[List[Dict[str, Any]]] = None, i: int = -1
+                     ) -> Optional[Tuple[float, str, str]]:
+        """이번 회차 매수금 (금액, 기어 메모, 상한 메모). 하락추세 쉬기면 None — 그 사유는 last_decision 에 적는다.
+
+        루프와 '오늘 밤 주문 미리 보기' 가 같은 계산을 쓰게 따로 뺐다.
+        """
+        price = float(self.last_price or 0.0)
+        if self.params.raoerVersion == "v4":
+            # V4.0 공식: 잔여 현금 / (N - T)
+            # 미국 주식(USD)인 경우 이전 회차의 미체결 잔돈(budget_carryover)을 제외한 미배정 순수 현금 기준으로 분할
+            rem_turns = max(1, self.params.splitCount - self.pos.turn)
+            if self.currency == "USD":
+                unalloc_cash = max(0.0, self.cash - self.budget_carryover)
+                base_chunk_krw = unalloc_cash / rem_turns
+            else:
+                base_chunk_krw = self.cash / rem_turns
+        else:
+            base_chunk_krw = self._seed() / self.params.splitCount
+        sizing_mult = 1.0
+        ai_reason = ""
+        if self.params.useMacroGear and self.last_macro_regime:
+            gear_mult = float(self.last_macro_regime.get("sizingMultiplier", 1.0))
+            sizing_mult *= gear_mult
+            gear_name = self.last_macro_regime.get("gearName", "")
+            ai_reason += f" [{gear_name} {gear_mult}x]"
+
+        # 추세 조절. 판정 기준은 strategy.py 에 적어둔 대로 고정이고,
+        # 백테스트(backtest._trend_of)와 같은 정의를 쓴다.
+        #
+        # 실측(검증 구간 288조합 · 국면 112구간): boost_up 은 급등장에서
+        # +2.07%p 벌고 급락장에서 -2.39%p 잃는다. 낙폭도 급락장에서
+        # 14.78% → 17.74% 로 커진다. 공짜 개선이 아니라 국면에 건 방향
+        # 베팅이라, 기본값은 off 다.
+        trend = ""
+        if self.params.raoerTrendMode != "off":
+            trend = _trend_of(bars, i, self.params)
+            if self.params.raoerTrendMode == "pause_down" and trend == "down":
+                self.last_decision = (
+                    f"하락추세라 {self.pos.turn + 1}회차 매수를 쉽니다 "
+                    f"(종가 {price:,.0f} < {self.params.slowMa}봉 평균, 평균선 하락){ai_reason}")
+                return None
+            if self.params.raoerTrendMode == "boost_up" and trend == "up":
+                sizing_mult *= self.params.raoerMaxMultiplier
+                ai_reason += f" [상승추세 {self.params.raoerMaxMultiplier}x]"
+
+        chunk_krw = base_chunk_krw * sizing_mult
+
+        # 1회 매수금 상한. V4 잔금비례가 후반에 눈덩이처럼 커지는
+        # 것을 막는다 (실측: 0.5x 지속 시 마지막 회차가 기본
+        # 분할금의 3.6배). 상한은 AI 배수 상한과 같은 값이다.
+        cap = self.params.raoer_chunk_cap(self._seed())
+        cap_note = ""
+        if chunk_krw > cap:
+            cap_note = (f" [1회 상한 {cap:,.0f}원 적용 · "
+                        f"산출 {chunk_krw:,.0f}원]")
+            chunk_krw = cap
+        if self.params.raoerVersion == "v4":
+            # 배수가 마지막 회차 몫까지 당겨 쓰지 않게 (SOL 39/40 · 현금 615원)
+            min_order = 10.0 if self.currency == "USD" else 5000.0
+            avail = (max(0.0, self.cash - self.budget_carryover)
+                     if self.currency == "USD" else self.cash)
+            chunk_krw, keep_note = StrategyParams.raoer_reserve(
+                chunk_krw, avail, max(1, self.params.splitCount - self.pos.turn), min_order)
+            cap_note += keep_note
+
+        return chunk_krw, ai_reason, cap_note
+
     def _loc_targets(self, price: float, chunk_budget: float) -> List[Dict[str, Any]]:
         """이번 세션에 낼 LOC 주문들을 계산한다. 주문은 내지 않는다."""
         fee = self.params.feePct / 100.0
@@ -865,6 +898,76 @@ class TradingBot:
     def _seed(self) -> float:
         """1회분할금의 기준 운용자본 — 복리로 바뀌었으면 그 값, 아니면 처음 넣은 돈."""
         return float(self.seed_krw) if self.seed_krw and self.seed_krw > 0 else self.initial_krw
+
+    def set_buy_paused(self, paused: bool) -> Dict[str, Any]:
+        """매수만 멈춤 / 다시 시작. 멈추면 아직 취소할 수 있는 오늘 매수 LOC 를 거둬들인다."""
+        with self._order_lock:
+            paused = bool(paused)
+            if paused == self.buy_paused:
+                return {"buyPaused": paused, "canceled": 0}
+            self.buy_paused = paused
+            canceled = 0
+            if paused:
+                from services import market_schedule as ms
+                win = ms.loc_window()
+                today = [o for o in self.pending_orders if o.get("session") == win["sessionDate"]]
+                if today and win.get("cancellable") and not win.get("past") and self.mode == "LIVE":
+                    before = len(self.pending_orders)
+                    self._cancel_pending_loc("매수 멈춤")
+                    canceled = before - len(self.pending_orders)
+                self.log("INFO", "⏸ 매수 멈춤 — 새 매수를 내지 않습니다 (익절 매도 · 쿼터 대응은 계속)"
+                                 + (f" · 오늘 매수 LOC {canceled}건 취소" if canceled else
+                                    (" · 오늘 걸린 LOC 는 마감이 가까워 그대로 둡니다" if today else "")))
+            else:
+                self.log("INFO", f"▶ 매수 다시 시작 — 다음 장부터 {self.pos.turn + 1}회차를 냅니다")
+            self._persist()
+            return {"buyPaused": paused, "canceled": canceled}
+
+    def _order_preview(self, price: float) -> Optional[Dict[str, Any]]:
+        """오늘 밤(다음 미국 세션) 낼 주문 미리 보기 — 지금 시세 기준. 실제 주문은 개장 때 그 시세로 다시 계산한다."""
+        if self.params.strategyType != "raoer_infinite" or not self._loc_mode() or price <= 0:
+            return None
+        try:
+            from services import market_schedule as ms
+            win = ms.loc_window()
+            out: Dict[str, Any] = {"sessionDate": win["sessionDate"], "basis": round(price, 2), "sell": None,
+                                   "buys": [], "placed": self.loc_session == win["sessionDate"] and not win.get("pastClose"),
+                                   "paused": self.buy_paused, "note": ""}
+            if self.pos.open and int(self.pos.units) >= 1:
+                if self.sell_order:
+                    out["sell"] = {"units": float(self.sell_order["units"]), "limit": float(self.sell_order["limit"]),
+                                   "live": True}
+                else:
+                    tp = self._target_tp()
+                    out["sell"] = {"units": float(int(self.pos.units)), "tp": tp, "live": False,
+                                   "limit": round(self.pos.entryPrice * (1 + tp / 100.0), 2)}
+            if out["placed"]:
+                out["buys"] = [{"leg": o.get("leg"), "units": o.get("units"), "limit": o.get("limit"), "live": True}
+                               for o in self.pending_orders if o.get("session") == win["sessionDate"]]
+                return out
+            if self.buy_paused:
+                out["note"] = "매수 멈춤"
+                return out
+            if self.pos.open and self.pos.turn >= self.params.splitCount:
+                out["note"] = "40회 소진 — 쿼터 대응"
+                return out
+            if self._excel():
+                legs = self._excel_targets(price)["legs"]
+            else:
+                saved = self.last_decision
+                ck = self._raoer_chunk()
+                self.last_decision = saved               # 미리 보기는 판단 줄을 바꾸지 않는다
+                if ck is None:
+                    out["note"] = "하락추세 쉬기"
+                    return out
+                legs = self._loc_targets(price, ck[0])
+            out["buys"] = [{"leg": x["leg"], "units": x["units"], "limit": x["limit"], "live": False} for x in legs]
+            if not legs:
+                out["note"] = "살 돈이 1주 값에 못 미침"
+            return out
+        except Exception as e:                           # 미리 보기 때문에 상태 조회가 깨지면 안 된다
+            logger.warning(f"[{self.bot_id}] 주문 미리 보기 실패: {e}")
+            return None
 
     SETTING_KEYS = ("raoerVersion", "useMacroGear", "targetProfitPct", "compoundProfit")
     SETTING_LABELS = {"raoerVersion": "버전", "useMacroGear": "매크로 기어", "targetProfitPct": "익절 목표",
@@ -1080,6 +1183,30 @@ class TradingBot:
             tp = self._target_tp()
             limit = round(self.pos.entryPrice * (1 + tp / 100.0), 2)
             units = int(self.pos.units)
+            # 계좌에 장부만큼 주식이 있는가 — 봇이 산 주식을 앱에서 팔았으면 매도가 수량 부족으로 거부되고
+            # 1분마다 다시 두드린다. 계좌에 있는 만큼만 걸고 화면에 알린다. (계좌가 더 많은 건 직접 산 몫 — 정상)
+            try:
+                held = int(float(self.namuh_account.held_qty(self.coin)))
+            except Exception as e:
+                held = None
+                logger.warning(f"[{self.bot_id}] 매도 전 계좌 수량 확인 실패 (장부대로 겁니다): {e}")
+            if held is not None:
+                if held < units:
+                    first = not self.ledger_gap or self.ledger_gap.get("account") != held
+                    self.ledger_gap = {"account": held, "ledger": float(self.pos.units),
+                                       "at": time.strftime("%Y-%m-%d %H:%M")}
+                    if first:
+                        self.log("WARNING", f"계좌 {self.coin} {held}주 < 봇 장부 {units}주 — 봇이 산 주식을 앱에서 판 것으로 "
+                                            f"보입니다. 익절 매도는 계좌에 있는 {held}주만 겁니다. 장부를 맞추려면 확인이 필요합니다.")
+                    units = held
+                elif self.ledger_gap:
+                    self.log("INFO", f"계좌 수량이 다시 장부 이상입니다 ({held}주 ≥ {units}주) — 수량 경고를 거둡니다.")
+                    self.ledger_gap = None
+            if units < 1:
+                self.sell_session = win["sessionDate"]   # 팔 주식이 없다 — 오늘은 다시 두드리지 않는다
+                self.last_decision = f"계좌에 {self.coin} 이 없어 익절 매도를 걸지 못했습니다 (장부 {self.pos.units:g}주)"
+                self._persist()
+                return
             self.sell_session = win["sessionDate"]
             try:
                 res = self._nh_sell(self.coin, units, order_type=namuh.ORD_LIMIT,
@@ -1396,7 +1523,7 @@ class TradingBot:
         """
         if not (self.namuh_account and self.namuh_account.configured):
             return
-        if self.order_hold or self._stop_requested:
+        if self.order_hold or self._stop_requested or self.buy_paused:
             return
         from services import market_schedule as ms
         win = ms.loc_window()
@@ -2105,6 +2232,8 @@ class TradingBot:
             "pendingOrders": list(self.pending_orders),
             "sellOrder": dict(self.sell_order) if self.sell_order else None,
             "sellSession": self.sell_session,
+            "buyPaused": self.buy_paused,
+            "ledgerGap": self.ledger_gap,
             "quarterSession": self.quarter_session,
             "splitBudget": self.split_budget,
             "locSession": self.loc_session,
@@ -2141,6 +2270,8 @@ class TradingBot:
         bot.pending_orders = list(d.get("pendingOrders") or [])
         bot.sell_order = d.get("sellOrder") or None
         bot.sell_session = d.get("sellSession")
+        bot.buy_paused = bool(d.get("buyPaused", False))
+        bot.ledger_gap = d.get("ledgerGap")
         bot.quarter_session = d.get("quarterSession")
         bot.split_budget = d.get("splitBudget") or None
         bot.loc_session = d.get("locSession")
@@ -2235,6 +2366,9 @@ class TradingBot:
             "createdAt": self.created_at,
             "initialKrw": round(self.initial_krw, 2 if self.currency == "USD" else 0),
             "seedKrw": round(self._seed(), 2),
+            "buyPaused": self.buy_paused,
+            "ledgerGap": self.ledger_gap,
+            "orderPreview": self._order_preview(price) if self.currency == "USD" else None,
             "equityKrw": round(equity, 2 if self.currency == "USD" else 0),
             "cashKrw": round(self.cash, 2 if self.currency == "USD" else 0),
             "budgetCarryover": round(self.budget_carryover, 2),
@@ -2388,6 +2522,10 @@ class BotManager:
         del self.bots[bot_id]
         self.persist()
         return True
+
+    def set_buy_paused(self, bot_id: str, paused: bool) -> Optional[Dict[str, Any]]:
+        b = self.get(bot_id)
+        return b.set_buy_paused(paused) if b else None
 
     def update_settings(self, bot_id: str, changes: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         b = self.get(bot_id)

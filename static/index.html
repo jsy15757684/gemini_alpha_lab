@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;600&display=swap">
-<link rel="stylesheet" href="/static/css/style.css?v=6.1.0">
+<link rel="stylesheet" href="/static/css/style.css?v=6.2.0">
 </head>
 <body>
 
@@ -583,9 +583,11 @@
       <label class="dlg-row"><span>복리</span>
         <span><input type="checkbox" id="sdCompound"> <span class="muted small">V1 · 엑셀 방식에서 익절 뒤 운용자본을 그때 현금으로</span></span></label>
       <p class="small" id="sdSeed" style="margin:.4rem 0 0"></p>
+      <div id="sdCmpBox"></div>
       <div id="sdMsg" class="small" style="min-height:1.2em; margin:.6rem 0"></div>
       <div class="inline" style="justify-content:flex-end; gap:.5rem">
         <button class="btn btn-ghost btn-sm" value="cancel" formnovalidate>닫기</button>
+        <button class="btn btn-ghost btn-sm" id="sdCompare" type="button">과거로 비교</button>
         <button class="btn btn-primary btn-sm" id="sdSave" type="button">저장</button>
       </div>
     </form>
@@ -596,6 +598,6 @@
   </footer>
 </div>
 
-<script src="/static/js/app.js?v=7.1.0"></script>
+<script src="/static/js/app.js?v=7.2.0"></script>
 </body>
 </html>

@@ -426,3 +426,6 @@ tr.muma-sum td{font-weight:700; background:var(--surface-2)}
 .dlg::backdrop{background:rgba(0,0,0,.55)}
 .dlg-row{display:grid; grid-template-columns:7.5rem 1fr; align-items:center; gap:.6rem; margin:.45rem 0; font-size:.88rem}
 .dlg-row input[type=checkbox]{width:16px; height:16px; vertical-align:middle}
+.dlg{max-height:92vh; overflow:auto}
+.dlg .tbl-wrap table{min-width:0; width:100%}
+.dlg .tbl-wrap td,.dlg .tbl-wrap th{padding:.3rem .5rem}

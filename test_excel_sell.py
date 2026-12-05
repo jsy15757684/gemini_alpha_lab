@@ -121,6 +121,7 @@ WIN.update(pastClose=True, **{"in": False})
 tick(b2)
 check("안 팔렸으면 마감 뒤 주문을 정리한다 (그날만 유효)", b2.sell_order is None and b2.pos.units == 5.0, "")
 b2.pos.units, b2.pos.entryPrice = 7.0, 80.0                # 마감 LOC 정산으로 평단이 바뀌었다
+fb.qty = 7.0                                               # 계좌에도 LOC 체결분이 들어왔다
 WIN.update(sessionDate="2026-10-14", pastClose=False, **{"in": True})
 tick(b2)
 check("다음 세션에는 바뀐 평단 · 수량으로 다시 건다", fb.calls[-1][:4] == ("sell", 7, namuh.ORD_LIMIT, 88.0), f"{fb.calls[-1]}")

@@ -314,6 +314,19 @@ class BotIdRequest(BaseModel):
     botId: str
 
 
+class PauseBuyRequest(BaseModel):
+    botId: str
+    paused: bool
+
+
+class SimCompareRequest(BaseModel):
+    coin: str
+    capital: float = 4000.0
+    years: int = 5
+    base: Dict[str, Any] = {}
+    alt: Dict[str, Any] = {}
+
+
 class BotSettingsRequest(BaseModel):
     botId: str
     raoerVersion: Optional[str] = None
@@ -474,6 +487,42 @@ def stop_bot(req: BotIdRequest):
     if not stopped:
         raise HTTPException(404, f"봇을 찾을 수 없습니다: {req.botId}")
     return {"success": True, "botId": req.botId}
+
+
+@app.post("/api/bot/pause_buy")
+def bot_pause_buy(req: PauseBuyRequest):
+    """매수만 멈춤 / 다시 시작 — 익절 매도 · 쿼터 대응은 계속한다."""
+    if roles.ROLE == "crypto" and not bot_manager.get(req.botId):
+        return _worker_or_raise("POST", "/api/bot/pause_buy", req.dict())
+    r = bot_manager.set_buy_paused(req.botId, req.paused)
+    if r is None:
+        raise HTTPException(404, f"봇을 찾을 수 없습니다: {req.botId}")
+    return {"success": True, "botId": req.botId, **r}
+
+
+@app.post("/api/backtest/compare")
+def backtest_compare(req: SimCompareRequest):
+    """지금 설정과 바꿀 설정을 같은 과거(시작일을 옮긴 1년 구간들)로 돌려 비교한다. 계좌는 쓰지 않는다."""
+    from services import raoer_sim
+    coin = req.coin.upper().strip()
+    if coin not in namuh.NAMUH_STOCKS:
+        raise HTTPException(400, f"지원 종목이 아닙니다: {coin}")
+    if not (math.isfinite(req.capital) and 10 <= req.capital <= 10_000_000):
+        raise HTTPException(400, "운용자본이 올바르지 않습니다.")
+    cfgs = {}
+    for name, c in (("base", req.base), ("alt", req.alt)):
+        c = dict(c or {})
+        if c.get("locMode", "half_half") != "half_half":
+            raise HTTPException(400, "과거 비교는 반반 LOC 방식만 지원합니다 (엑셀 방식은 아직 없음).")
+        c["strategyType"] = "raoer_infinite"
+        cfgs[name] = c
+    try:
+        return raoer_sim.compare(coin, cfgs, req.capital, req.years)
+    except raoer_sim.SimError as e:
+        raise HTTPException(502, str(e))
+    except Exception as e:
+        logger.exception("백테스트 비교 실패")
+        raise HTTPException(502, f"과거 시세로 비교하지 못했습니다: {e}")
 
 
 @app.post("/api/bot/settings")
