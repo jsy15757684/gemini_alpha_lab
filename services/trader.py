@@ -17,12 +17,12 @@ import time
 import uuid
 import logging
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 from services import jsonfile, botstore, tradelog
-from services import namuh, macro_regime, muma_sheet
+from services import namuh, macro_regime, muma_sheet, outlook
 from services.namuh import NamuhAccount, NAMUH_STOCKS
 from services.strategy import Decision, Position, StrategyParams, compute_indicators, decide
 from services.envconf import env_float, env_int
@@ -2001,6 +2001,19 @@ class TradingBot:
         return bot
 
     # ── 상태 ──
+    def _outlook(self, price: float) -> Optional[Dict[str, Any]]:
+        """40회 소진 미리 보기. 기준일은 마지막으로 끝난 미국장(정산 21:05 UTC 무렵) — 그 전이면 전날."""
+        try:
+            last_session = (datetime.now(timezone.utc) - timedelta(hours=21, minutes=10)).date()
+            pnl = (price - self.pos.entryPrice) / self.pos.entryPrice * 100.0 \
+                if self.pos.open and self.pos.entryPrice > 0 and price > 0 else None
+            hist = list(self.trade_history)          # 락을 잡지 않는다 — 상태 조회가 봇 락을 기다리지 않게
+            return outlook.outlook(self.pos.turn, self.params.splitCount, pnl,
+                                   outlook.cycle_start(hist), today=last_session)
+        except Exception as e:                       # 미리 보기 때문에 상태 조회가 깨지면 안 된다
+            logger.warning(f"[{self.bot_id}] 소진 미리 보기 계산 실패: {e}")
+            return None
+
     def status(self) -> Dict[str, Any]:
         price = self.last_price or self.pos.entryPrice
         equity = self.cash + self.pos.units * price
@@ -2048,6 +2061,7 @@ class TradingBot:
             "cashKrw": round(self.cash, 2 if self.currency == "USD" else 0),
             "budgetCarryover": round(self.budget_carryover, 2),
             "pendingLocOrders": len(self.pending_orders),
+            "outlook": self._outlook(price) if self.currency == "USD" else None,
             # 접수만 되고 아직 정산 전인 LOC 매수 금액. 증권사는 이 돈을 주문가능금액에서 이미 빼 두지만
             # 봇 현금(cash)은 정산 때 줄어든다 — 자금 한도 계산이 두 번 빼지 않게 따로 알린다.
             "pendingBuyUsd": round(sum(float(o.get("units") or 0) * float(o.get("limit") or 0)

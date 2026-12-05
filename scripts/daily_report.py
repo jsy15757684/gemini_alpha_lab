@@ -170,6 +170,16 @@ def build(data: Dict[str, Any], server_now: Optional[datetime] = None) -> str:
         lines.append(f"  {'✅' if ok else '⚠️'} {b['coin']} 장부 {led:g} = 계좌 {real:g}주 · "
                      f"{b.get('turn')}/{(b.get('params') or {}).get('splitCount')}회차 · "
                      f"평가 {float(b.get('unrealizedPnlPct') or 0):+.2f}%{run}")
+        ol = b.get("outlook") or {}
+        if ol.get("exhausted"):
+            lines.append("     소진 · 쿼터 대응 중")
+        elif ol.get("fastestDate"):
+            lines.append(f"     남은 {ol.get('remaining')}회 · 빠르면 {ol['fastestDate'][5:]}"
+                         + (f" · 지금 속도면 {ol['paceDate'][5:]}" if ol.get("paceDate") else ""))
+        if ol.get("level") == "danger":
+            alerts.append(f"{b['coin']} 평단 대비 -20% 이하")
+        elif ol.get("level") == "warn":
+            lines.append("     🟠 평단 대비 -15% 이하")
     us_ids = {b.get("botId") for b in us}
     us_recent = [t for t in _recent(trades, server_now) if t.get("botId") in us_ids]
     if us_recent:

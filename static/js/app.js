@@ -491,7 +491,8 @@ function botCard(b) {
                ? `<span class="${b.priceAgeSec > (b.pricePollSec||10)*3 ? 'down' : ''}">${Math.round(b.priceAgeSec)}초 전</span>`
                : "")}
       ${cell("회차", `${b.turn||0}<span class="s-of"> / ${b.splitCount||40}</span>`,
-             `<span class="s-bar"><i style="width:${Math.min(100, turnPct)}%"></i></span>`)}
+             `<span class="s-bar"><i style="width:${Math.min(100, turnPct)}%"></i></span>${outlookLine(b.outlook)}`,
+             outlookTitle(b.outlook))}
       ${cell("거래 · 승률", `${b.totalTrades||0}회`,
              b.totalTrades ? `${b.winRatePct}%` : "")}
     </div>
@@ -501,6 +502,23 @@ function botCard(b) {
     <div class="log-toggle" data-logs="${b.botId}">${open ? "▾" : "▸"} 로그 ${(b.recentLogs || []).length}줄</div>
     <div class="logs${open ? "" : " collapsed"}" data-loglist="${b.botId}">${logs}</div>
   </div>`;
+}
+
+// 40회 소진 미리 보기 — 남은 회차 · 지금 속도로 소진까지 · 평단 대비 손실 표시
+const mmdd = (iso) => iso ? `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}` : "-";
+function outlookLine(o) {
+  if (!o) return "";
+  const flag = o.level === "danger" ? `<span class="down"> · 🔴 -20% 이하</span>`
+    : (o.level === "warn" ? `<span style="color:var(--warn)"> · 🟠 -15% 이하</span>` : "");
+  if (o.exhausted) return `<div class="small" style="color:var(--warn);white-space:normal;line-height:1.35">소진 · 쿼터 대응 중${flag}</div>`;
+  if (!o.fastestDate) return flag ? `<div class="small" style="white-space:normal;line-height:1.35">${flag}</div>` : "";
+  const pace = o.paceDate ? ` · 지금 속도면 ${mmdd(o.paceDate)}` : "";
+  return `<div class="small muted" style="white-space:normal;line-height:1.35">남은 ${o.remaining}회 · 빠르면 ${mmdd(o.fastestDate)}${pace}${flag}</div>`;
+}
+function outlookTitle(o) {
+  if (!o || o.exhausted || !o.fastestDate) return "";
+  return `40회 소진(쿼터 대응) 예상 — 빠르면: 남은 장마다 매수가 체결될 때 ${o.fastestDate}`
+    + (o.paceDate ? ` · 지금 속도면: 이번 사이클 ${o.cycleDays}거래일 중 ${Math.round((o.pace || 0) * 100)}% 체결 → ${o.paceDays}거래일 뒤 ${o.paceDate}` : " · 사이클이 짧아 속도는 아직 계산하지 않음");
 }
 
 function bindBotList(list, byId) {
