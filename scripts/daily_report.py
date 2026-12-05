@@ -140,6 +140,13 @@ def _recent(trades: List[Dict[str, Any]], now_local: datetime, hours: float = 24
 
 
 def build(data: Dict[str, Any], server_now: Optional[datetime] = None) -> str:
+    alerts, lines = build_parts(data, server_now)
+    head = ("🚨 확인 필요: " + " · ".join(alerts)) if alerts else "✅ 이상 없음"
+    return head + "\n" + "\n".join(lines)
+
+
+def build_parts(data: Dict[str, Any], server_now: Optional[datetime] = None):
+    """(확인 필요 목록, 본문 줄) — 텔레그램 보고와 화면 점검 카드가 같이 쓴다."""
     now = datetime.fromisoformat(data["now"]).astimezone(KST)
     server_now = server_now or datetime.now()
     alerts: List[str] = list(data.get("problems") or [])
@@ -160,14 +167,20 @@ def build(data: Dict[str, Any], server_now: Optional[datetime] = None) -> str:
         lines.append("  (봇 없음)")
     for b in us:
         led, real = float(b.get("units") or 0), held.get(b.get("coin"), 0.0)
-        ok = abs(led - real) < 1e-6
+        # 계좌가 더 많은 건 직접 산 몫이라 정상이다. 적으면 봇 주식이 빠졌다 (익절 매도가 모자란다)
+        ok = real >= led - 1e-6
+        extra = real - led if real > led + 1e-6 else 0.0
         if not ok:
-            alerts.append(f"{b['coin']} 장부 {led:g}주 ≠ 계좌 {real:g}주")
+            alerts.append(f"{b['coin']} 계좌 {real:g}주 < 장부 {led:g}주")
         run = "" if b.get("isRunning") else " · ⏸ 정지"
+        if b.get("buyPaused"):
+            run += " · ⏸ 매수 멈춤"
         if b.get("orderHold"):
             alerts.append(f"{b['coin']} 결과를 모르는 주문으로 멈춤")
             run += f" · 🛑 결과 모르는 주문으로 멈춤 ({(b['orderHold'] or {}).get('at', '')})"
-        lines.append(f"  {'✅' if ok else '⚠️'} {b['coin']} 장부 {led:g} = 계좌 {real:g}주 · "
+        rel = "=" if not extra and ok else ("≤" if ok else ">")
+        lines.append(f"  {'✅' if ok else '⚠️'} {b['coin']} 장부 {led:g} {rel} 계좌 {real:g}주"
+                     + (f" (직접 보유 {extra:g})" if extra else "") + " · "
                      f"{b.get('turn')}/{(b.get('params') or {}).get('splitCount')}회차 · "
                      f"평가 {float(b.get('unrealizedPnlPct') or 0):+.2f}%{run}")
         ol = b.get("outlook") or {}
@@ -220,8 +233,7 @@ def build(data: Dict[str, Any], server_now: Optional[datetime] = None) -> str:
     if th is not None:
         lines.append(f"  나무증권 토큰 {th:.1f}시간 남음")
 
-    head = ("🚨 확인 필요: " + " · ".join(alerts)) if alerts else "✅ 이상 없음"
-    return head + "\n" + "\n".join(lines)
+    return alerts, lines
 
 
 # ── 텔레그램 ──

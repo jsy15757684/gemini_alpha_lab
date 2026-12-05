@@ -142,12 +142,38 @@ c = raoer_sim.compare("TQQQ", {"base": cfg, "alt": {**cfg, "raoerVersion": "v4"}
 check("시작일을 옮긴 1년 구간들로 두 설정을 요약", set(c["results"]) == {"base", "alt"}
       and c["results"]["base"]["runs"] == len(range(0, 300 - 252 + 1, 10)), f"{c['results']['base']}")
 
+print("── 장부를 계좌에 맞추기 ──")
+fa = FakeAcct(qty=4.0)
+b = bot(fa)
+b.ledger_gap = {"account": 4, "ledger": 6.0}
+r = b.reconcile_to_account()
+check("빠진 2주를 시세로 판 것으로 적고 장부 4주 · 회차 그대로", r["changed"] and b.pos.units == 4.0 and b.pos.turn == 4
+      and abs(b.cash - (3700.0 + 2 * 49.0)) < 1e-6 and b.ledger_gap is None, f"{r} cash {b.cash}")
+check("평단은 그대로 · 원가는 판 비율만큼 덜어낸다", b.pos.entryPrice == 50.0 and abs(b.pos.totalInvested - 200.0) < 1e-6, f"{b.pos.totalInvested}")
+fa = FakeAcct(qty=0.0)
+b = bot(fa)
+b.reconcile_to_account()
+check("계좌에 하나도 없으면 사이클을 닫는다", not b.pos.open and b.cash == 3700.0 + 6 * 49.0, f"{b.cash}")
+fa = FakeAcct(qty=106.0)
+b = bot(fa)
+b.ledger_gap = {"account": 4, "ledger": 6.0}
+r = b.reconcile_to_account()
+check("계좌가 장부 이상이면 고치지 않고 경고만 거둔다", not r["changed"] and b.pos.units == 6.0 and b.ledger_gap is None, f"{r}")
+b = bot(FakeAcct(qty=4.0))
+b.sell_order = {"orderId": "S", "units": 4.0, "limit": 55.0, "session": "2026-12-07", "booked": 0.0}
+try:
+    b.reconcile_to_account(); ok = False
+except ValueError:
+    ok = True
+check("걸린 주문이 있으면 하지 않는다 (체결과 겹치면 두 번 뺀다)", ok and b.pos.units == 6.0, "")
+
 print("── 화면 연결 ──")
 here = os.path.dirname(os.path.abspath(__file__))
 js = open(os.path.join(here, "static/js/app.js"), encoding="utf-8").read()
 srv = open(os.path.join(here, "server.py"), encoding="utf-8").read()
 check("API 연결", all(x in srv and x in js for x in ("/api/bot/pause_buy", "/api/backtest/compare")), "")
-check("카드: 멈춤 버튼 · 수량 경고 · 미리 보기", all(x in js for x in ("data-pause", "ledgerGapLine(b)", "previewLine(b)")), "")
+check("카드: 멈춤 버튼 · 수량 경고 · 미리 보기 · 장부 맞추기", all(x in js for x in ("data-pause", "ledgerGapLine(b)", "previewLine(b)", "data-reconcile")), "")
+check("점검 카드", "/api/health/check" in js and '@app.get("/api/health/check")' in srv and "/api/bot/reconcile" in srv, "")
 
 print()
 print(f"통과 {len(PASS)} · 실패 {len(FAIL)}")

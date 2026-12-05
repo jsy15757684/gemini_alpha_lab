@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;600&display=swap">
-<link rel="stylesheet" href="/static/css/style.css?v=6.2.0">
+<link rel="stylesheet" href="/static/css/style.css?v=6.3.0">
 </head>
 <body>
 
@@ -60,6 +60,12 @@
 
     <!-- 봇 -->
     <section id="panel-bots" class="panel">
+      <!-- 점검 — 아침 점검 보고와 같은 내용 (서비스 · 계좌 대 장부 · 자금 · 소진 · ERROR) -->
+      <details class="health" id="healthCard">
+        <summary><span id="healthHead">🩺 점검 불러오는 중…</span>
+          <button class="btn btn-ghost btn-sm" id="healthRefresh" type="button" style="margin-left:auto">다시 점검</button></summary>
+        <pre class="health-body" id="healthBody"></pre>
+      </details>
       <div class="alert alert-warn hidden" id="capitalAlert" style="margin-bottom: 12px;"></div>
 
       <!-- 한눈 요약 — 봇 평가 · 자금 여유 · 누적 실현 · 올해 비과세 한도 -->
@@ -598,6 +604,6 @@
   </footer>
 </div>
 
-<script src="/static/js/app.js?v=7.2.0"></script>
+<script src="/static/js/app.js?v=7.3.0"></script>
 </body>
 </html>

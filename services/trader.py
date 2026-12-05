@@ -923,6 +923,39 @@ class TradingBot:
             self._persist()
             return {"buyPaused": paused, "canceled": canceled}
 
+    def reconcile_to_account(self) -> Dict[str, Any]:
+        """계좌 수량이 장부보다 적을 때 장부를 계좌에 맞춘다 — 빠진 주식은 앱에서 직접 판 것으로 적는다.
+
+        체결가는 알 수 없어 지금 시세로 적는다 (실현손익은 추정치). 회차는 그대로 둔다.
+        걸린 주문이 있으면 하지 않는다 — 체결과 겹치면 두 번 빼게 된다.
+        """
+        with self._order_lock:
+            if not (self.namuh_account and self.namuh_account.configured):
+                raise ValueError("나무증권 계좌가 연결되지 않았습니다.")
+            if self.order_hold or self._inflight:
+                raise ValueError("결과를 모르는 주문이 있어 지금은 맞출 수 없습니다.")
+            if self.pending_orders or self.sell_order:
+                raise ValueError("걸린 주문(LOC · 익절 매도)이 있어 지금은 맞출 수 없습니다 — "
+                                 "장 마감 정산 뒤(마감 5분 뒤부터 다음 장 시작 전까지) 하세요.")
+            held = float(int(float(self.namuh_account.held_qty(self.coin))))
+            ledger = float(self.pos.units)
+            if held >= ledger - 1e-9:
+                self.ledger_gap = None
+                self._persist()
+                return {"changed": False, "held": held, "ledger": ledger}
+            sold = ledger - held
+            px = float(self.last_price or 0.0) or self.pos.entryPrice
+            reason = f"장부 맞춤 — 계좌에 없는 {sold:g}주를 앱에서 직접 판 것으로 적음 (체결가를 몰라 시세 ${px:,.2f} 로 추정)"
+            if held <= 0:
+                self._book_exit(ledger, px, reason)
+            else:
+                self._book_partial_sell(sold, px, reason, note=f"{reason} · 남은 장부 {held:g}주 · 회차 {self.pos.turn} 그대로")
+            self.ledger_gap = None
+            self.sell_session = None                     # 바뀐 수량으로 다음 장에 익절 매도를 건다
+            self.log("WARNING", f"장부를 계좌에 맞췄습니다: {ledger:g}주 → {held:g}주 (@${px:,.2f} 추정)")
+            self._persist()
+            return {"changed": True, "held": held, "ledger": ledger, "sold": sold, "price": round(px, 2)}
+
     def _order_preview(self, price: float) -> Optional[Dict[str, Any]]:
         """오늘 밤(다음 미국 세션) 낼 주문 미리 보기 — 지금 시세 기준. 실제 주문은 개장 때 그 시세로 다시 계산한다."""
         if self.params.strategyType != "raoer_infinite" or not self._loc_mode() or price <= 0:
@@ -2522,6 +2555,10 @@ class BotManager:
         del self.bots[bot_id]
         self.persist()
         return True
+
+    def reconcile(self, bot_id: str) -> Optional[Dict[str, Any]]:
+        b = self.get(bot_id)
+        return b.reconcile_to_account() if b else None
 
     def set_buy_paused(self, bot_id: str, paused: bool) -> Optional[Dict[str, Any]]:
         b = self.get(bot_id)

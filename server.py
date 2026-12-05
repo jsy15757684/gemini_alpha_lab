@@ -489,6 +489,43 @@ def stop_bot(req: BotIdRequest):
     return {"success": True, "botId": req.botId}
 
 
+@app.post("/api/bot/reconcile")
+def bot_reconcile(req: BotIdRequest):
+    """계좌 수량이 장부보다 적을 때 장부를 계좌에 맞춘다 (빠진 주식은 직접 판 것으로 적는다)."""
+    if roles.ROLE == "crypto" and not bot_manager.get(req.botId):
+        return _worker_or_raise("POST", "/api/bot/reconcile", req.dict())
+    try:
+        r = bot_manager.reconcile(req.botId)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    except Exception as e:
+        raise HTTPException(502, f"계좌 수량을 읽지 못했습니다: {e}")
+    if r is None:
+        raise HTTPException(404, f"봇을 찾을 수 없습니다: {req.botId}")
+    return {"success": True, "botId": req.botId, **r}
+
+
+_HEALTH = {"at": 0.0, "data": None}
+
+
+@app.get("/api/health/check")
+def health_check(fresh: bool = False):
+    """화면 점검 카드 — 아침 점검 보고(scripts/daily_report.py)와 같은 내용. 10분 캐시 · 읽기만 한다."""
+    import time as _t
+    if not fresh and _HEALTH["data"] and _t.time() - _HEALTH["at"] < 600:
+        return _HEALTH["data"]
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "daily_report", os.path.join(os.path.dirname(os.path.abspath(__file__)), "scripts", "daily_report.py"))
+    dr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(dr)
+    alerts, lines = dr.build_parts(dr.gather())
+    out = {"ok": not alerts, "alerts": [dr.mask(a) for a in alerts], "lines": [dr.mask(x) for x in lines],
+           "at": _t.strftime("%m/%d %H:%M")}
+    _HEALTH.update(at=_t.time(), data=out)
+    return out
+
+
 @app.post("/api/bot/pause_buy")
 def bot_pause_buy(req: PauseBuyRequest):
     """매수만 멈춤 / 다시 시작 — 익절 매도 · 쿼터 대응은 계속한다."""

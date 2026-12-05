@@ -54,7 +54,13 @@ check("국내 ORB 칸이 없다 (2026-10-06 기능 제거)", "국내 ORB" not in
 
 print("── 경보 ──")
 r = rep(lambda d: d["account"]["holdings"].__setitem__(0, {"symbol": "TQQQ", "quantity": 5.0}))
-check("장부 ≠ 계좌면 첫 줄 경보 + ⚠️", r.startswith("🚨 확인 필요: TQQQ 장부 6주 ≠ 계좌 5주") and "⚠️ TQQQ" in r, r.splitlines()[0])
+check("계좌 < 장부면 첫 줄 경보 + ⚠️", r.startswith("🚨 확인 필요: TQQQ 계좌 5주 < 장부 6주") and "⚠️ TQQQ 장부 6 > 계좌 5주" in r, r.splitlines()[0])
+r = rep(lambda d: d["account"]["holdings"].__setitem__(0, {"symbol": "TQQQ", "quantity": 106.0}))
+check("계좌가 더 많은 건 직접 보유 — 정상", r.splitlines()[0] == "✅ 이상 없음" and "✅ TQQQ 장부 6 ≤ 계좌 106주 (직접 보유 100)" in r, r)
+r = rep(lambda d: d["bots"]["bots"][0].__setitem__("buyPaused", True))
+check("매수 멈춤을 적는다", "⏸ 매수 멈춤" in r, "")
+al, ln = dr.build_parts(copy.deepcopy(BASE), server_now=SERVER_NOW)
+check("화면 카드용: 경보 목록과 본문 줄을 따로 준다", al == [] and any("TQQQ" in x for x in ln), "")
 r = rep(lambda d: d["bots"]["bots"][0].__setitem__("orderHold", {"at": "2026-10-02 23:31:05", "side": "buy"}))
 check("결과를 모르는 주문으로 멈춘 봇은 경보", "TQQQ 결과를 모르는 주문으로 멈춤" in r.splitlines()[0]
       and "🛑 결과 모르는 주문으로 멈춤 (2026-10-02 23:31:05)" in r, r.splitlines()[0])

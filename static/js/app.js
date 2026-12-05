@@ -517,7 +517,8 @@ function ledgerGapLine(b) {
   const g = b.ledgerGap;
   if (!g) return "";
   return `<div class="bot-decision down" style="white-space:normal">⚠️ 계좌 ${escapeHtml(b.coin)} ${g.account}주 &lt; 봇 장부 ${Number(g.ledger)}주
-    (${escapeHtml(g.at || "")}) — 봇이 산 주식을 앱에서 판 것으로 보입니다. 익절 매도는 계좌에 있는 ${g.account}주만 겁니다.</div>`;
+    (${escapeHtml(g.at || "")}) — 봇이 산 주식을 앱에서 판 것으로 보입니다. 익절 매도는 계좌에 있는 ${g.account}주만 겁니다.
+    <button class="btn btn-ghost btn-sm" data-reconcile="${b.botId}" style="margin-left:.4rem">장부를 계좌에 맞추기</button></div>`;
 }
 
 // 오늘 밤 낼 주문 미리 보기 (접수 전이면 지금 시세 기준 예정)
@@ -562,6 +563,8 @@ function bindBotList(list, byId) {
       if (nowOpen) expandedLogs.add(id); else expandedLogs.delete(id);
       el.textContent = `${nowOpen ? "▾" : "▸"} 로그 ${box.children.length}줄`;
     });
+  list.querySelectorAll("[data-reconcile]").forEach(el =>
+    el.onclick = () => reconcileBot(byId[el.dataset.reconcile] || {}));
   list.querySelectorAll("[data-pause]").forEach(el =>
     el.onclick = () => togglePause(byId[el.dataset.pause] || {}, el.dataset.paused !== "1"));
   list.querySelectorAll("[data-settings]").forEach(el =>
@@ -698,6 +701,39 @@ function requireTypedConfirm(b, action) {
     return false;
   }
   return true;
+}
+
+async function reconcileBot(b) {
+  const g = b.ledgerGap || {};
+  const gone = Number(g.ledger || b.units || 0) - Number(g.account || 0);
+  if (!confirm(`${b.coin} 봇 장부를 계좌 수량에 맞출까요?\n\n· 계좌에 없는 약 ${gone}주를 앱에서 직접 판 것으로 적습니다.\n`
+    + `· 체결가를 알 수 없어 지금 시세(${usd(b.currentPrice)})로 적습니다 — 실현손익은 추정치입니다.\n`
+    + `· 판 돈은 봇 현금으로 돌아오고, 회차는 그대로입니다.\n· 걸린 주문이 있으면 장 마감 정산 뒤에만 됩니다.`)) return;
+  try {
+    const r = await api("/api/bot/reconcile", { method: "POST", headers: { "Content-Type": "application/json" },
+                                                body: JSON.stringify({ botId: b.botId }) });
+    alert(r.changed ? `맞췄습니다: 장부 ${r.ledger}주 → ${r.held}주 (@${usd(r.price)} 추정)` : `계좌(${r.held}주)가 장부 이상이라 고칠 것이 없습니다.`);
+    await loadBots();
+  } catch (e) { alert(e.message); }
+}
+
+// 점검 카드 — 아침 점검 보고와 같은 내용. 문제가 있으면 빨갛게, 펼치면 전체
+async function loadHealth(fresh) {
+  const card = $("healthCard");
+  if (!card) return;
+  if (fresh) $("healthHead").textContent = "🩺 점검 중…";
+  try {
+    const r = await api(`/api/health/check${fresh ? "?fresh=true" : ""}`);
+    card.classList.toggle("bad", !r.ok);
+    $("healthHead").innerHTML = r.ok
+      ? `🩺 점검 <b class="up">✅ 이상 없음</b> <span class="muted small">${escapeHtml(r.at)}</span>`
+      : `🩺 점검 <b class="down">🚨 확인 필요</b> ${escapeHtml(r.alerts.join(" · "))} <span class="muted small">${escapeHtml(r.at)}</span>`;
+    $("healthBody").textContent = r.lines.join("\n");
+    if (!r.ok) card.open = true;
+  } catch (e) {
+    card.classList.add("bad");
+    $("healthHead").textContent = `🩺 점검을 불러오지 못했습니다: ${e.message}`;
+  }
 }
 
 async function togglePause(b, pause) {
@@ -1993,6 +2029,8 @@ async function boot() {
   if ($("usMarketPill")) $("usMarketPill").onclick = () => loadUsMarketStatus();
   if ($("macroGearPill")) $("macroGearPill").onclick = () => loadMacroRegime();
 
+  $("healthRefresh")?.addEventListener("click", (e) => { e.preventDefault(); loadHealth(true); });
+  loadHealth(false);
   await Promise.allSettled([loadPrices(), loadBots(), loadTradeHistory(), loadNamuhAccount(), loadUsMarketStatus(), loadMacroRegime()]);
   timers.push(
     setInterval(loadPrices, 10000),
@@ -2001,6 +2039,7 @@ async function boot() {
     setInterval(loadNamuhAccount, 120000),   // 잔고는 자주 안 바뀐다 · 호출 건수 절약
     setInterval(loadUsMarketStatus, 15000),
     setInterval(loadMacroRegime, 30000),
+    setInterval(() => loadHealth(false), 600000),
     setInterval(renderFreshness, 1000),
     setInterval(() => { if (!$("panel-muma").classList.contains("hidden")) loadMuma(); }, 30000),
     setInterval(() => { if (!$("panel-trades").classList.contains("hidden")) loadPerfTables(); }, 30000),

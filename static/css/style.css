@@ -429,3 +429,10 @@ tr.muma-sum td{font-weight:700; background:var(--surface-2)}
 .dlg{max-height:92vh; overflow:auto}
 .dlg .tbl-wrap table{min-width:0; width:100%}
 .dlg .tbl-wrap td,.dlg .tbl-wrap th{padding:.3rem .5rem}
+
+/* 점검 카드 */
+.health{background:var(--surface); border:1px solid var(--line); border-radius:12px; margin-bottom:12px; padding:.55rem .9rem}
+.health summary{display:flex; align-items:center; gap:.6rem; cursor:pointer; list-style:none; font-size:.9rem}
+.health summary::-webkit-details-marker{display:none}
+.health.bad{border-color:rgba(239,68,68,.55); background:rgba(239,68,68,.07)}
+.health-body{margin:.6rem 0 .2rem; font-family:var(--mono); font-size:.78rem; line-height:1.55; white-space:pre-wrap; color:var(--muted)}
