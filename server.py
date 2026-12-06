@@ -498,8 +498,9 @@ def bot_reconcile(req: BotIdRequest):
         r = bot_manager.reconcile(req.botId)
     except ValueError as e:
         raise HTTPException(409, str(e))
-    except Exception as e:
-        raise HTTPException(502, f"계좌 수량을 읽지 못했습니다: {e}")
+    except Exception:
+        logger.exception("장부 맞추기 실패")
+        raise HTTPException(502, "계좌 수량을 읽지 못했습니다 — 잠시 뒤 다시 해 보세요.")
     if r is None:
         raise HTTPException(404, f"봇을 찾을 수 없습니다: {req.botId}")
     return {"success": True, "botId": req.botId, **r}
@@ -512,7 +513,9 @@ _HEALTH = {"at": 0.0, "data": None}
 def health_check(fresh: bool = False):
     """화면 점검 카드 — 아침 점검 보고(scripts/daily_report.py)와 같은 내용. 10분 캐시 · 읽기만 한다."""
     import time as _t
-    if not fresh and _HEALTH["data"] and _t.time() - _HEALTH["at"] < 600:
+    age = _t.time() - _HEALTH["at"]
+    # '다시 점검' 을 연타해도 로그 24시간 읽기(journalctl)를 30초에 한 번만 돌린다
+    if _HEALTH["data"] and (age < 30 or (not fresh and age < 600)):
         return _HEALTH["data"]
     import importlib.util
     spec = importlib.util.spec_from_file_location(
@@ -557,9 +560,9 @@ def backtest_compare(req: SimCompareRequest):
         return raoer_sim.compare(coin, cfgs, req.capital, req.years)
     except raoer_sim.SimError as e:
         raise HTTPException(502, str(e))
-    except Exception as e:
+    except Exception:
         logger.exception("백테스트 비교 실패")
-        raise HTTPException(502, f"과거 시세로 비교하지 못했습니다: {e}")
+        raise HTTPException(502, "과거 시세로 비교하지 못했습니다 — 잠시 뒤 다시 해 보세요 (자세한 내용은 서버 로그).")
 
 
 @app.post("/api/bot/settings")
