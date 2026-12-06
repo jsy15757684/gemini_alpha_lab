@@ -215,6 +215,12 @@
           <!-- 전략별 경고문이 길어서 이 버튼이 화면 밖으로 밀렸다. 실제로
                '띄웠다' 고 했는데 서버에는 배포 요청이 오지 않은 일이 있었다.
                경고문은 그대로 다 보여주고, 버튼만 화면에 붙여 둔다. -->
+          <!-- 만들기 전에 이 종목 · 설정의 과거 성적 (최근 5년 · 시작일을 옮긴 1년 구간들) -->
+          <div id="deploySimField" style="margin-top:10px">
+            <button class="btn btn-ghost btn-sm" id="deploySimBtn" type="button">📊 이 설정으로 과거 성적 보기</button>
+            <div id="deploySimBox"></div>
+          </div>
+
           <div class="deploy-actions">
             <button class="btn btn-primary btn-block" id="deployBtn">봇 가동</button>
           </div>
@@ -604,6 +610,6 @@
   </footer>
 </div>
 
-<script src="/static/js/app.js?v=7.3.0"></script>
+<script src="/static/js/app.js?v=7.4.0"></script>
 </body>
 </html>

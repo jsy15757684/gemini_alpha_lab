@@ -173,6 +173,7 @@ js = open(os.path.join(here, "static/js/app.js"), encoding="utf-8").read()
 srv = open(os.path.join(here, "server.py"), encoding="utf-8").read()
 check("API 연결", all(x in srv and x in js for x in ("/api/bot/pause_buy", "/api/backtest/compare")), "")
 check("카드: 멈춤 버튼 · 수량 경고 · 미리 보기 · 장부 맞추기", all(x in js for x in ("data-pause", "ledgerGapLine(b)", "previewLine(b)", "data-reconcile")), "")
+check("새 봇 폼: 과거 성적 보기", "deploySim" in js and 'id="deploySimBtn"' in open(os.path.join(here, "static/index.html"), encoding="utf-8").read(), "")
 check("점검 카드", "/api/health/check" in js and '@app.get("/api/health/check")' in srv and "/api/bot/reconcile" in srv, "")
 
 print()

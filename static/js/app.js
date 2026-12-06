@@ -776,6 +776,51 @@ function openSettings(b) {
   dlg.showModal();
 }
 
+// 과거 비교 표 — cols: [[제목, 요약], …]. 두 번째 열부터 첫 열보다 나으면 초록 · 나쁘면 빨강
+function simTable(r, cols) {
+  const rows = [["평균 수익률 %", "avgReturnPct", 1], ["중간값 %", "medianReturnPct", 1],
+    ["최악 수익률 %", "worstReturnPct", 1], ["수익 난 구간 %", "winRatePct", 1],
+    ["평균 최대낙폭 %", "avgMaxDrawdownPct", -1], ["최악 최대낙폭 %", "worstMaxDrawdownPct", -1],
+    ["1년 평균 익절 횟수", "avgCycles", 0], ["쿼터 매도 겪은 구간 %", "quarterRunsPct", -1]];
+  const a = cols[0][1];
+  const cell = (v, f, better, i) => {
+    if (i === 0 || better === 0) return `<td class="mono">${v[f]}</td>`;
+    const d = v[f] - a[f];
+    const cls = Math.abs(d) < 0.005 ? "" : ((better > 0 ? d > 0 : d < 0) ? "up" : "down");
+    return `<td class="mono ${cls}">${v[f]}</td>`;
+  };
+  return `<div class="tbl-wrap" style="margin-top:.4rem"><table class="small" style="width:100%">
+    <thead><tr><th></th>${cols.map(c => `<th>${escapeHtml(c[0])}</th>`).join("")}</tr></thead><tbody>
+    ${rows.map(([k, f, better]) => `<tr><td>${k}</td>${cols.map((c, i) => cell(c[1], f, better, i)).join("")}</tr>`).join("")}
+    </tbody></table></div>
+    <p class="muted small" style="margin:.35rem 0 0">${escapeHtml(r.coin)} ${escapeHtml(r.from)} ~ ${escapeHtml(r.to)} · 시작일을 ${r.stepDays}거래일씩 옮긴
+    1년 구간 ${a.runs}개 · 운용자본 ${usd(r.capital)} · 슬리피지·세금 없음. 과거 성적은 앞으로를 보장하지 않습니다.</p>`;
+}
+
+// 새 봇 폼 — 만들기 전에 이 종목 · 설정의 과거 성적. 같은 설정의 V1 / V4 를 나란히 보여 준다
+async function deploySim() {
+  const box = $("deploySimBox");
+  const p = readParams("bp_");
+  const coin = $("botCoin")?.value;
+  const capital = Number($("botCapital")?.value || 0);
+  if (p.strategyType !== "raoer_infinite") { box.innerHTML = `<span class="muted small">무한매수 엔진만 볼 수 있습니다.</span>`; return; }
+  if (p.locMode !== "half_half") { box.innerHTML = `<span class="muted small">과거 성적은 반반 LOC 방식만 지원합니다 (엑셀 방식은 아직 없음).</span>`; return; }
+  if (!coin || !(capital >= 10)) { box.innerHTML = `<span class="down small">종목과 운용자본($10 이상)을 먼저 정하세요.</span>`; return; }
+  const other = p.raoerVersion === "v1" ? "v4" : "v1";
+  box.innerHTML = `<span class="muted small">${escapeHtml(coin)} 과거 5년 시세로 돌리는 중…</span>`;
+  $("deploySimBtn").disabled = true;
+  try {
+    const r = await api("/api/backtest/compare", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ coin, capital, years: 5, base: p, alt: { ...p, raoerVersion: other } }) });
+    box.innerHTML = simTable(r, [[`이 설정 (${p.raoerVersion.toUpperCase()})`, r.results.base],
+                                 [`${other.toUpperCase()} 로 하면`, r.results.alt]]);
+  } catch (e) {
+    box.innerHTML = `<span class="down small">${escapeHtml(e.message)}</span>`;
+  } finally {
+    $("deploySimBtn").disabled = false;
+  }
+}
+
 async function compareSettings() {
   const b = settingsBot;
   if (!b) return;
@@ -788,21 +833,7 @@ async function compareSettings() {
   try {
     const r = await api("/api/backtest/compare", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ coin: b.coin, capital: Number(b.seedKrw || b.initialKrw || 0), years: 5, base: p, alt }) });
-    const a = r.results.base, c = r.results.alt;
-    const row = (k, f, better) => {
-      const d = c[f] - a[f];
-      const good = better === 0 || Math.abs(d) < 0.005 ? "" : ((better > 0 ? d > 0 : d < 0) ? "up" : "down");
-      return `<tr><td>${k}</td><td class="mono">${a[f]}</td><td class="mono ${good}">${c[f]}</td></tr>`;
-    };
-    box.innerHTML = `<div class="tbl-wrap" style="margin-top:.4rem"><table class="small" style="width:100%">
-      <thead><tr><th></th><th>지금 설정</th><th>바꿀 설정</th></tr></thead><tbody>
-      ${row("평균 수익률 %", "avgReturnPct", 1)}${row("중간값 %", "medianReturnPct", 1)}
-      ${row("최악 수익률 %", "worstReturnPct", 1)}${row("수익 난 구간 %", "winRatePct", 1)}
-      ${row("평균 최대낙폭 %", "avgMaxDrawdownPct", -1)}${row("최악 최대낙폭 %", "worstMaxDrawdownPct", -1)}
-      ${row("1년 평균 익절 횟수", "avgCycles", 0)}${row("쿼터 매도 겪은 구간 %", "quarterRunsPct", -1)}
-      </tbody></table></div>
-      <p class="muted small" style="margin:.35rem 0 0">${escapeHtml(r.coin)} ${escapeHtml(r.from)} ~ ${escapeHtml(r.to)} · 시작일을 ${r.stepDays}거래일씩 옮긴
-      1년 구간 ${a.runs}개 · 운용자본 ${usd(r.capital)} · 슬리피지·세금 없음. 과거 성적은 앞으로를 보장하지 않습니다.</p>`;
+    box.innerHTML = simTable(r, [["지금 설정", r.results.base], ["바꿀 설정", r.results.alt]]);
   } catch (e) {
     box.innerHTML = `<span class="down small">${escapeHtml(e.message)}</span>`;
   } finally {
@@ -1929,6 +1960,11 @@ async function boot() {
   $("botMode").onchange = () =>
     $("liveWarning").classList.toggle("hidden", $("botMode").value !== "LIVE");
   $("deployBtn").onclick = deployBot;
+  $("deploySimBtn")?.addEventListener("click", deploySim);
+  // 종목 · 설정을 바꾸면 지난 결과를 지운다 (다른 설정의 성적으로 오해하지 않게)
+  $("panel-bots")?.querySelector("#deployCard")?.addEventListener("change", (e) => {
+    if (e.target.id !== "deploySimBtn" && $("deploySimBox")) $("deploySimBox").innerHTML = "";
+  });
   $("openDeployBtn").onclick = () => showDeploy($("deployCard").classList.contains("hidden"));
   $("closeDeployBtn").onclick = () => showDeploy(false);
   $("goPerfBtn").onclick = () => document.querySelector('.tab[data-panel="panel-trades"]').click();
