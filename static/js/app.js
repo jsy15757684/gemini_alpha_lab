@@ -1846,7 +1846,7 @@ async function renderCalendar() {
       `<div class="cal-b">${escapeHtml(c)}${v.b ? ` <span class="up">▲${v.b}</span>` : ""}${v.s ? ` <span class="down">▼${v.s}</span>` : ""}</div>`).join("");
     const label = `${d.getMonth() + 1}월 ${d.getDate()}일` + (hol ? " 휴장" : "") + (half ? " 조기 마감" : "")
       + (list.length ? ` · 매수 ${buys.length}건 · 매도 ${sells.length}건` + (sells.length ? ` · 실현 ${signed(pnl, usd2)}` : "") : "");
-    const c = ["cal-d", inMonth ? "" : "out", wk ? "wkend" : "", hol ? "hol" : "", key === todayKey ? "today" : "",
+    const c = ["cal-d", inMonth ? "" : "out", wk ? "wkend" : "", hol ? "hol" : "", list.length ? "has" : "", key === todayKey ? "today" : "",
                key === calState.sel ? "sel" : ""].filter(Boolean).join(" ");
     return `<button type="button" class="${c}" data-day="${key}" aria-label="${escapeHtml(label)}">
       <div class="cal-n"><span>${d.getDate()}</span>${tag}</div>${lines}
