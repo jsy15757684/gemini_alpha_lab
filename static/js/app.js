@@ -978,7 +978,7 @@ function renderMumaCycles(list, elId = "perfCycles") {
     const period = `${escapeHtml(c.start || "?")} → ${c.open ? "<b>진행 중</b>" : escapeHtml(c.end)}`;
     const pnl = c.open ? `${usd(c.pnl)}${c.unrealized != null ? ` <span class="muted small">(평가 ${usd(c.unrealized)})</span>` : ""}` : usd(c.pnl);
     const ret = c.open || c.returnPct == null ? "-" : `${c.returnPct.toFixed(2)}%`;
-    return `<tr><td><b>${escapeHtml(c.ticker || "?")}</b></td><td>${period}</td><td>${c.days ?? "-"}일</td>
+    return `<tr data-cycle="${escapeHtml(`${c.botId}|${c.start}`)}" title="눌러서 차트로 보기"><td><b>${escapeHtml(c.ticker || "?")}</b></td><td>${period}</td><td>${c.days ?? "-"}일</td>
       <td>${c.buys}${c.quarters ? ` <span class="muted small">· 쿼터 ${c.quarters}</span>` : ""}</td>
       <td>${usd(c.maxInvested)}${c.inherited ? ` <span class="muted small" title="체결 일지에 없는 물량을 이어받은 사이클 — 매도 원가로 보정">*</span>` : ""}</td>
       <td class="${cls(c.pnl)}">${pnl}</td><td class="${c.open ? "" : cls(c.pnl)}">${ret}</td></tr>`;
@@ -997,10 +997,200 @@ async function loadPerfTables() {
     const data = await api("/api/muma/table");
     renderMumaRealized(data.realized);
     renderMumaCycles(data.cycles);
+    fillCycleSelect(data.cycles || []);
+    $("perfCycles")?.querySelectorAll("tr[data-cycle]").forEach(tr => tr.onclick = () => {
+      $("chartCycle").value = tr.dataset.cycle;
+      loadCycleChart(true);
+      $("cycleChart").scrollIntoView({ behavior: "smooth", block: "center" });
+    });
   } catch (e) {
     if ($("perfCycles")) $("perfCycles").innerHTML = `<div class="alert alert-error">사이클 성과를 불러오지 못했습니다: ${escapeHtml(e.message)}</div>`;
   }
 }
+
+// ───────── 사이클 차트 ─────────
+// 한 축(달러 가격)에 종가 · 평단 · 익절선을 겹치고, 체결은 ▲ 매수 · ▼ 매도 모양으로 찍는다.
+// 색은 검증한 팔레트 (어두운 바탕 #141821 기준 · 색약 구분 통과) — 모양 · 범례 · 표가 함께 있어 색만으로 읽지 않는다.
+const CC = { price: "#3b82f6", avg: "#d97706", tp: "#8b5cf6", buy: "#22c55e", sell: "#ef4444" };
+let chartKey = null, chartData = null, chartAt = 0;
+
+function fillCycleSelect(list) {
+  const sel = $("chartCycle");
+  if (!sel) return;
+  if (!list.length) { sel.innerHTML = ""; $("cycleChart").innerHTML = `<div class="empty">아직 사이클이 없습니다.</div>`; return; }
+  const prev = sel.value;
+  sel.innerHTML = list.map(c => {
+    const v = `${c.botId}|${c.start}`;
+    const lab = `${c.ticker} · ${c.start.slice(5)} → ${c.open ? "진행 중" : c.end.slice(5)}`
+      + (c.open ? "" : ` · ${c.pnl >= 0 ? "+" : "-"}$${Math.abs(c.pnl).toFixed(2)}`);
+    return `<option value="${escapeHtml(v)}">${escapeHtml(lab)}</option>`;
+  }).join("");
+  const keep = [...sel.options].some(o => o.value === prev);
+  if (keep) sel.value = prev;
+  else {
+    const open = list.find(c => c.open) || list[list.length - 1];
+    sel.value = `${open.botId}|${open.start}`;
+  }
+  sel.onchange = () => loadCycleChart(true);
+  // 같은 사이클이면 다시 받지 않는다 (진행 중이면 5분마다 새로)
+  const stale = chartKey !== sel.value || (chartData?.open && Date.now() - chartAt > 300000);
+  if (stale) loadCycleChart(false);
+}
+
+async function loadCycleChart(force) {
+  const sel = $("chartCycle"), box = $("cycleChart");
+  if (!sel || !sel.value) return;
+  const [botId, start] = sel.value.split("|");
+  if (force || chartKey !== sel.value) box.style.opacity = chartData ? ".5" : "1";   // 다시 받는 동안 이전 그림을 흐리게
+  try {
+    const d = await api(`/api/muma/cycle_chart?botId=${encodeURIComponent(botId)}&start=${encodeURIComponent(start)}`);
+    chartKey = sel.value; chartData = d; chartAt = Date.now();
+    renderCycleChart(d);
+  } catch (e) {
+    box.innerHTML = `<div class="alert alert-error">차트를 불러오지 못했습니다: ${escapeHtml(e.message)}</div>`;
+  } finally { box.style.opacity = "1"; }
+}
+
+function renderCycleChart(d) {
+  const box = $("cycleChart");
+  const prices = d.prices || [], ev = d.events || [];
+  const buys = ev.filter(e => e.side === "buy"), sells = ev.filter(e => e.side === "sell");
+  const lastAvg = d.avg?.length ? d.avg[d.avg.length - 1].avg : null;
+  const realized = sells.reduce((a, e) => a + (e.pnl || 0), 0);
+  $("chartSummary").textContent = `${d.ticker} · ${d.start} → ${d.open ? "진행 중" : d.end} · 매수 ${buys.length}회`
+    + (sells.length ? ` · 매도 ${sells.length}회` : "")
+    + (lastAvg ? ` · ${d.open ? "지금" : "마지막"} 평단 $${lastAvg.toFixed(2)}` : "")
+    + (d.open ? "" : ` · 실현 ${realized >= 0 ? "+" : "-"}$${Math.abs(realized).toFixed(2)}`);
+
+  // 날짜 축: 일봉 날짜 + 체결 날짜(시세가 없을 때도 체결은 보이게)
+  const dates = [...new Set([...prices.map(p => p.date), ...ev.map(e => e.date)])].sort();
+  if (!dates.length) { box.innerHTML = `<div class="empty">그릴 데이터가 없습니다.</div>`; return; }
+  const close = Object.fromEntries(prices.map(p => [p.date, p.close]));
+  const avgAt = (dt) => {                       // 그날 장 마감 뒤 평단 (사이클 밖이면 없음)
+    if (dt < d.start || (d.end && dt > d.end)) return null;
+    let v = null;
+    for (const a of d.avg) { if (a.date <= dt) v = a.avg; else break; }
+    return v;
+  };
+  const tpOf = (a) => (a != null && d.tpPct) ? a * (1 + d.tpPct / 100) : null;
+  const series = dates.map(dt => ({ dt, c: close[dt] ?? null, a: avgAt(dt), t: tpOf(avgAt(dt)),
+                                    ev: ev.filter(e => e.date === dt) }));
+  const vals = series.flatMap(r => [r.c, r.a, r.t]).concat(ev.map(e => e.price)).filter(v => v != null && v > 0);
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  const pad = (hi - lo) * 0.08 || hi * 0.05;
+  lo -= pad; hi += pad;
+
+  const W = Math.max(320, box.clientWidth - 24), H = 300, M = { l: 52, r: 64, t: 10, b: 26 };
+  const iw = W - M.l - M.r, ih = H - M.t - M.b;
+  const x = (i) => M.l + (dates.length === 1 ? iw / 2 : (i / (dates.length - 1)) * iw);
+  const y = (v) => M.t + (1 - (v - lo) / (hi - lo)) * ih;
+  const path = (key, step) => {
+    let dstr = "", pen = false, prevY = null;
+    series.forEach((r, i) => {
+      const v = r[key];
+      if (v == null) { pen = false; return; }
+      const X = x(i).toFixed(1), Y = y(v).toFixed(1);
+      if (!pen) dstr += `M${X},${Y}`;
+      else dstr += step ? `H${X}V${Y}` : `L${X},${Y}`;
+      pen = true; prevY = Y;
+    });
+    return dstr;
+  };
+  // 눈금 4개 · 날짜 5개 (흐리게)
+  const ticks = [0, 1, 2, 3].map(k => lo + (hi - lo) * (k + 0.5) / 4);
+  const xIdx = [...new Set([0, 0.25, 0.5, 0.75, 1].map(f => Math.round(f * (dates.length - 1))))];
+  const tri = (cx, cy, up) => (cx = +cx, cy = +cy, up)
+    ? `M${cx},${cy - 6}L${cx + 6},${cy + 5}L${cx - 6},${cy + 5}Z` : `M${cx},${cy + 6}L${cx + 6},${cy - 5}L${cx - 6},${cy - 5}Z`;
+  const marks = ev.map(e => {
+    const i = dates.indexOf(e.date);
+    return `<path d="${tri(x(i).toFixed(1), y(e.price).toFixed(1), e.side === "buy")}" fill="${e.side === "buy" ? CC.buy : CC.sell}"
+      stroke="#141821" stroke-width="2" paint-order="stroke"/>`;
+  }).join("");
+  // 오른쪽 끝 직접 표시 — 마지막 평단 · 익절선만 (점마다 숫자를 달지 않는다)
+  const lastRow = [...series].reverse().find(r => r.a != null);
+  const endLabels = lastRow ? [["평단", lastRow.a, CC.avg], ["익절선", lastRow.t, CC.tp]].filter(r => r[1] != null)
+    .map(([k, v, c]) => `<g><line x1="${W - M.r + 4}" x2="${W - M.r + 12}" y1="${y(v)}" y2="${y(v)}" stroke="${c}" stroke-width="2"/>
+      <text x="${W - M.r + 15}" y="${y(v) + 4}" fill="var(--text)" font-size="11">$${v.toFixed(2)}</text></g>`).join("") : "";
+
+  const legend = `<div class="cc-legend">
+    <span><i class="cc-key" style="border-color:${CC.price}"></i>종가</span>
+    <span><i class="cc-key" style="border-color:${CC.avg}"></i>평단</span>
+    ${d.tpPct ? `<span><i class="cc-key dash" style="border-color:${CC.tp}"></i>익절선 (평단 +${d.tpPct}%${d.open ? "" : " · 지금 목표 기준"})</span>` : ""}
+    <span><svg width="12" height="12" viewBox="-6 -6 12 12"><path d="${tri(0, 0, true)}" fill="${CC.buy}"/></svg>매수 체결</span>
+    <span><svg width="12" height="12" viewBox="-6 -6 12 12"><path d="${tri(0, 0, false)}" fill="${CC.sell}"/></svg>매도 체결</span>
+    ${d.priceError ? `<span class="down">${escapeHtml(d.priceError)}</span>` : ""}</div>`;
+
+  box.innerHTML = legend + `<svg class="cc-plot" viewBox="0 0 ${W} ${H}" role="img" aria-label="${escapeHtml(d.ticker)} 사이클 차트">
+    ${ticks.map(v => `<line x1="${M.l}" x2="${W - M.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" stroke-width="1"/>
+      <text x="${M.l - 6}" y="${y(v) + 4}" text-anchor="end" fill="var(--muted)" font-size="11">$${v.toFixed(v >= 100 ? 0 : 2)}</text>`).join("")}
+    ${xIdx.map(i => `<text x="${x(i)}" y="${H - 6}" text-anchor="middle" fill="var(--muted)" font-size="11">${dates[i].slice(5).replace("-", "/")}</text>`).join("")}
+    <path d="${path("t", true)}" fill="none" stroke="${CC.tp}" stroke-width="1.5" stroke-dasharray="5 4"/>
+    <path d="${path("a", true)}" fill="none" stroke="${CC.avg}" stroke-width="2"/>
+    <path d="${path("c", false)}" fill="none" stroke="${CC.price}" stroke-width="2" stroke-linejoin="round"/>
+    ${marks}${endLabels}
+    <line id="ccHair" x1="0" x2="0" y1="${M.t}" y2="${M.t + ih}" stroke="var(--muted)" stroke-width="1" visibility="hidden"/>
+    <rect id="ccHit" x="${M.l}" y="${M.t}" width="${iw}" height="${ih}" fill="transparent" tabindex="0"/>
+  </svg>
+  <div class="cc-tip" id="ccTip" hidden></div>
+  <details class="cc-table"><summary>체결 표로 보기 (${ev.length}건)</summary><div class="tbl-wrap"><table>
+    <thead><tr><th>날짜</th><th>구분</th><th>수량</th><th>체결가</th><th>체결 뒤 평단</th><th>손익</th></tr></thead><tbody>
+    ${ev.map(e => `<tr><td>${escapeHtml(e.date)}</td><td>${e.side === "buy" ? "▲ 매수" : "▼ " + escapeHtml(e.action === "SELL" ? "전량 매도" : e.action === "SELL_QUARTER" ? "쿼터 매도" : "일부 매도")}</td>
+      <td>${e.units}</td><td>${usd(e.price)}</td><td>${e.avgAfter != null ? usd(e.avgAfter) : "-"}</td>
+      <td class="${e.side === "sell" ? cls(e.pnl) : ""}">${e.side === "sell" ? usd(e.pnl) : ""}</td></tr>`).join("")}
+    </tbody></table></div></details>`;
+
+  // 십자선 · 툴팁 — 가장 가까운 날짜에 붙는다. 그날의 모든 값을 한 번에 보여 준다
+  const svg = box.querySelector("svg.cc-plot"), hit = $("ccHit"), hair = $("ccHair"), tip = $("ccTip");
+  const show = (i) => {
+    const r = series[i];
+    hair.setAttribute("x1", x(i)); hair.setAttribute("x2", x(i)); hair.setAttribute("visibility", "visible");
+    tip.replaceChildren();
+    const head = document.createElement("div"); head.className = "k"; head.textContent = r.dt; tip.appendChild(head);
+    const line = (color, label, v, dash) => {
+      if (v == null) return;
+      const row = document.createElement("div"); row.className = "row";
+      const key = document.createElement("i"); key.className = "cc-key" + (dash ? " dash" : ""); key.style.borderColor = color;
+      const val = document.createElement("span"); val.className = "v"; val.textContent = `$${v.toFixed(2)}`;
+      const lab = document.createElement("span"); lab.className = "k"; lab.textContent = label;
+      row.append(key, val, lab); tip.appendChild(row);
+    };
+    line(CC.price, "종가", r.c); line(CC.avg, "평단", r.a); line(CC.tp, "익절선", r.t, true);
+    r.ev.forEach(e => {
+      const row = document.createElement("div");
+      row.textContent = `${e.side === "buy" ? "▲ 매수" : "▼ 매도"} ${e.units}주 @ $${e.price.toFixed(2)}`
+        + (e.side === "sell" ? ` (${e.pnl >= 0 ? "+" : "-"}$${Math.abs(e.pnl).toFixed(2)})` : "");
+      row.style.color = e.side === "buy" ? "var(--up)" : "var(--down)";
+      tip.appendChild(row);
+    });
+    tip.hidden = false;
+    const scale = svg.getBoundingClientRect().width / W;
+    const off = svg.getBoundingClientRect().left - box.getBoundingClientRect().left;
+    const px = off + x(i) * scale, boxW = box.clientWidth;
+    // 십자선 오른쪽에 두고, 넘치면 왼쪽으로 넘긴다
+    tip.style.left = `${px + 12 + tip.offsetWidth > boxW - 8 ? px - 12 - tip.offsetWidth : px + 12}px`;
+    tip.style.top = `${svg.getBoundingClientRect().top - box.getBoundingClientRect().top + 8}px`;
+  };
+  const nearest = (clientX) => {
+    const rect = svg.getBoundingClientRect();
+    const sx = (clientX - rect.left) * (W / rect.width);
+    return Math.max(0, Math.min(dates.length - 1, Math.round((sx - M.l) / (iw || 1) * (dates.length - 1))));
+  };
+  let kb = dates.length - 1;
+  hit.addEventListener("pointermove", (e) => { kb = nearest(e.clientX); show(kb); });
+  hit.addEventListener("pointerleave", () => { tip.hidden = true; hair.setAttribute("visibility", "hidden"); });
+  hit.addEventListener("focus", () => show(kb));
+  hit.addEventListener("blur", () => { tip.hidden = true; hair.setAttribute("visibility", "hidden"); });
+  hit.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowLeft") { kb = Math.max(0, kb - 1); show(kb); e.preventDefault(); }
+    if (e.key === "ArrowRight") { kb = Math.min(dates.length - 1, kb + 1); show(kb); e.preventDefault(); }
+  });
+}
+
+let ccResize = null;
+window.addEventListener("resize", () => {
+  clearTimeout(ccResize);
+  ccResize = setTimeout(() => { if (chartData && $("cycleChart")?.offsetParent) renderCycleChart(chartData); }, 200);
+});
 
 async function loadMuma() {
   try {

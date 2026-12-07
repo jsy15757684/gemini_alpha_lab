@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;600&display=swap">
-<link rel="stylesheet" href="/static/css/style.css?v=6.3.0">
+<link rel="stylesheet" href="/static/css/style.css?v=6.4.0">
 </head>
 <body>
 
@@ -332,6 +332,15 @@
         </div>
 
         <div style="margin-top: 18px;">
+          <h3 class="perf-h">📈 사이클 차트</h3>
+          <div class="inline" style="gap:.5rem; margin:0 0 8px; flex-wrap:wrap">
+            <select class="input" id="chartCycle" style="max-width:340px" aria-label="사이클 고르기"></select>
+            <span class="muted small" id="chartSummary"></span>
+          </div>
+          <div id="cycleChart" class="cchart"><div class="empty">불러오는 중…</div></div>
+        </div>
+
+        <div style="margin-top: 18px;">
           <h3 class="perf-h">🔁 사이클별 성과</h3>
           <p class="muted small" style="margin:0 0 6px">첫 매수부터 전량 매도까지가 한 사이클입니다. 수익률 = 실현손익 ÷ 최대 투입금(원가 기준).</p>
           <div id="perfCycles"><div class="empty">불러오는 중…</div></div>
@@ -610,6 +619,6 @@
   </footer>
 </div>
 
-<script src="/static/js/app.js?v=7.4.0"></script>
+<script src="/static/js/app.js?v=7.5.0"></script>
 </body>
 </html>

@@ -20,7 +20,7 @@
 """
 
 import math
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 BIG_LOC_MULT = 1.15        # 엑셀 '1.15증가 LOC'
@@ -313,3 +313,67 @@ def build(bots: List[Dict[str, Any]], trades_by_bot: Dict[str, List[Dict[str, An
             "realized": realized_by_month(all_trades or []),
             "cycles": cycles(all_trades or [], bots),
             "accountChecked": holdings is not None}
+
+
+def cycle_chart(trades: List[Dict[str, Any]], bot_id: str, start: str,
+                prices: List[Dict[str, Any]], bot: Optional[Dict[str, Any]] = None,
+                tp_pct: Optional[float] = None, pad_days: int = 7) -> Dict[str, Any]:
+    """사이클 차트 데이터 — 그 사이클의 체결 · 평단 변화 · 익절선 · 일봉 종가.
+
+    trades 는 체결 일지 전체, start 는 cycles() 의 시작일(YYYY-MM-DD). prices 는 [{date, close}] 일봉.
+    평단은 매수마다 가중평균으로 다시 계산하고, 쿼터 · 일부 매도는 평단을 바꾸지 않는다 (봇 장부와 같다).
+    진행 중인 사이클은 마지막 평단을 봇 장부 값으로 맞춘다.
+    """
+    rows = sorted((t for t in trades if (t.get("botId") or t.get("coin")) == bot_id
+                   and (t.get("currency") == "USD" or t.get("broker") == "namuh")),
+                  key=lambda t: t.get("time") or "")
+    # 그 시작일 이후 첫 매수부터 첫 전량 매도(SELL)까지
+    picked: List[Dict[str, Any]] = []
+    on = False
+    for t in rows:
+        day = str(t.get("time") or "")[:10]
+        act = str(t.get("action") or "")
+        if not on:
+            if day < start:
+                continue
+            on = True
+        picked.append(t)
+        if act == "SELL":
+            break
+    if not picked:
+        raise ValueError("그 사이클의 체결을 찾지 못했습니다.")
+    closed = str(picked[-1].get("action")) == "SELL"
+    events, avg_steps = [], []
+    units, avg = 0.0, 0.0
+    for t in picked:
+        act = str(t.get("action") or "")
+        qty, px = float(t.get("units") or 0), float(t.get("price") or 0)
+        day = str(t.get("time") or "")[:10]
+        if act in BUY_ACTIONS and qty > 0:
+            avg = (units * avg + qty * px) / (units + qty) if units + qty > 0 else px
+            units += qty
+            side = "buy"
+        elif act.startswith("SELL"):
+            units = max(0.0, units - qty)
+            side = "sell"
+        else:
+            continue
+        events.append({"date": day, "time": str(t.get("time") or ""), "side": side, "action": act,
+                       "units": qty, "price": round(px, 4), "pnl": round(float(t.get("pnlKrw") or 0), 2),
+                       "avgAfter": round(avg, 4) if units > 0 else None})
+        if side == "buy" or units > 0:
+            avg_steps.append({"date": day, "avg": round(avg, 4)})
+    if not closed and bot and float(bot.get("entryPrice") or 0) > 0:
+        # 쿼터 매도 · 장부 맞추기 등으로 체결 일지만으로는 평단이 어긋날 수 있다 — 지금 평단은 봇 장부가 정답
+        last = round(float(bot["entryPrice"]), 4)
+        if not avg_steps or abs(avg_steps[-1]["avg"] - last) > 1e-6:
+            avg_steps.append({"date": avg_steps[-1]["date"] if avg_steps else start, "avg": last})
+    first = events[0]["date"]
+    last_day = events[-1]["date"] if closed else (prices[-1]["date"] if prices else events[-1]["date"])
+    lo = (date.fromisoformat(first) - timedelta(days=pad_days)).isoformat()
+    hi = (date.fromisoformat(last_day) + timedelta(days=pad_days if closed else 0)).isoformat()
+    px = [{"date": p["date"], "close": round(float(p["close"]), 4)} for p in prices if lo <= p["date"] <= hi]
+    return {"botId": bot_id, "ticker": picked[0].get("coin"), "start": first,
+            "end": events[-1]["date"] if closed else None, "open": not closed,
+            "tpPct": tp_pct, "prices": px, "events": events, "avg": avg_steps,
+            "currentPrice": float(bot.get("currentPrice") or 0) if (bot and not closed) else None}

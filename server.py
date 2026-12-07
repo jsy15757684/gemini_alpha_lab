@@ -476,6 +476,38 @@ def muma_table():
     return out
 
 
+@app.get("/api/muma/cycle_chart")
+def muma_cycle_chart(botId: str, start: str):
+    """사이클 차트 — 그 사이클의 일봉 종가 · 매수/매도 지점 · 평단 변화 · 익절선 (읽기만 한다)."""
+    import re as _re
+    from services import raoer_sim
+    if not _re.fullmatch(r"\d{4}-\d{2}-\d{2}", start or ""):
+        raise HTTPException(400, "시작일 형식이 올바르지 않습니다.")
+    rows = tradelog.all_rows()
+    b = bot_manager.get(botId)
+    st = b.status() if b else None
+    ticker = (st or {}).get("coin") or next((r.get("coin") for r in rows if r.get("botId") == botId), None)
+    if not ticker or ticker not in namuh.NAMUH_STOCKS:
+        raise HTTPException(404, "그 봇의 체결을 찾지 못했습니다.")
+    try:
+        prices = raoer_sim._fetch_daily(ticker, "2y")
+    except Exception:
+        logger.exception("사이클 차트 시세 조회 실패")
+        prices = []
+    tp = None
+    if b:
+        try:
+            tp = float(b._target_tp())
+        except Exception:
+            tp = float(b.params.targetProfitPct)
+    try:
+        out = muma_sheet.cycle_chart(rows, botId, start, prices, st, tp)
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+    out["priceError"] = None if prices else "과거 시세를 받지 못해 체결 지점만 보여 줍니다."
+    return out
+
+
 @app.post("/api/bot/stop")
 def stop_bot(req: BotIdRequest):
     if roles.ROLE == "crypto" and not bot_manager.get(req.botId):
