@@ -1770,6 +1770,133 @@ function renderHomeRecent() {
   }).join("");
 }
 
+// ───────── 거래 달력 ─────────
+// 체결 시각(서버 UTC)을 미국 동부 날짜로 바꿔 '거래일' 칸에 넣는다. 휴장 · 조기 마감도 표시한다.
+const ET_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" });
+const KST_TIME = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
+const calState = { y: null, m: null, sel: null, coin: "" };
+const calYears = {};                       // 연도 → {holidays, halfDays}
+
+function tradeUtc(t) {
+  const m = String(t.time || "").match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):?(\d{2})?/);
+  return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0))) : null;
+}
+const tradeDay = (t) => { const d = tradeUtc(t); return d ? ET_DAY.format(d) : null; };
+
+async function calYear(y) {
+  if (!calYears[y]) {
+    try { calYears[y] = await api(`/api/calendar/us_market?year=${y}`); }
+    catch (_) { calYears[y] = { holidays: {}, halfDays: {} }; }
+  }
+  return calYears[y];
+}
+
+async function renderCalendar() {
+  const grid = $("calGrid");
+  if (!grid) return;
+  if (calState.y == null) {
+    const now = new Date(ET_DAY.format(new Date()) + "T00:00:00");
+    calState.y = now.getFullYear(); calState.m = now.getMonth();
+  }
+  const { y, m } = calState;
+  $("calTitle").textContent = `${y}년 ${m + 1}월`;
+  const mk = await calYear(y);
+  const all = (RAW_TRADES_DATA.trades || []);
+  // 종목 고르기 (체결이 있는 종목만)
+  const coins = [...new Set(all.map(t => t.coin).filter(Boolean))].sort();
+  const sel = $("calCoin");
+  if (sel.options.length - 1 !== coins.length) {
+    const keep = sel.value;
+    sel.innerHTML = `<option value="">전체 종목</option>` + coins.map(c => `<option>${escapeHtml(c)}</option>`).join("");
+    sel.value = coins.includes(keep) ? keep : "";
+  }
+  const trades = all.filter(t => !calState.coin || t.coin === calState.coin);
+  const byDay = {};
+  trades.forEach(t => { const d = tradeDay(t); if (d) (byDay[d] = byDay[d] || []).push(t); });
+
+  const pad = (n) => String(n).padStart(2, "0");
+  const first = new Date(y, m, 1), startDow = first.getDay();
+  const days = new Date(y, m + 1, 0).getDate();
+  const todayKey = ET_DAY.format(new Date());
+  const cells = [];
+  for (let i = 0; i < 42; i++) {
+    const d = new Date(y, m, 1 - startDow + i);
+    if (i >= 35 && d.getMonth() !== m) break;     // 6주째가 통째로 다음 달이면 그리지 않는다
+    cells.push(d);
+  }
+  let mBuy = 0, mBuyAmt = 0, mSell = 0, mPnl = 0, mDays = 0;
+  const head = ["일", "월", "화", "수", "목", "금", "토"].map(w => `<div class="cal-h">${w}</div>`).join("");
+  const body = cells.map(d => {
+    const key = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    const inMonth = d.getMonth() === m, wk = d.getDay() === 0 || d.getDay() === 6;
+    const list = byDay[key] || [];
+    const buys = list.filter(t => !String(t.action).includes("SELL")), sells = list.filter(t => String(t.action).includes("SELL"));
+    const pnl = sells.reduce((a, t) => a + Number(t.pnlKrw || 0), 0);
+    const buyAmt = buys.reduce((a, t) => a + Number(t.amountKrw || Number(t.units || 0) * Number(t.price || 0)), 0);
+    if (inMonth && list.length) { mDays++; mBuy += buys.length; mBuyAmt += buyAmt; mSell += sells.length; mPnl += pnl; }
+    const hol = (calYears[d.getFullYear()] || mk).holidays?.[key], half = (calYears[d.getFullYear()] || mk).halfDays?.[key];
+    const tag = hol ? `<span class="tag-mini" title="${escapeHtml(hol)}">휴장</span>`
+      : (half ? `<span class="tag-mini" title="${escapeHtml(half)}">13시 마감</span>` : "");
+    const perCoin = {};
+    list.forEach(t => {
+      const c = perCoin[t.coin] = perCoin[t.coin] || { b: 0, s: 0 };
+      if (String(t.action).includes("SELL")) c.s += Number(t.units || 0); else c.b += Number(t.units || 0);
+    });
+    const lines = Object.entries(perCoin).slice(0, 3).map(([c, v]) =>
+      `<div class="cal-b">${escapeHtml(c)}${v.b ? ` <span class="up">▲${v.b}</span>` : ""}${v.s ? ` <span class="down">▼${v.s}</span>` : ""}</div>`).join("");
+    const label = `${d.getMonth() + 1}월 ${d.getDate()}일` + (hol ? " 휴장" : "") + (half ? " 조기 마감" : "")
+      + (list.length ? ` · 매수 ${buys.length}건 · 매도 ${sells.length}건` + (sells.length ? ` · 실현 ${signed(pnl, usd2)}` : "") : "");
+    const c = ["cal-d", inMonth ? "" : "out", wk ? "wkend" : "", hol ? "hol" : "", key === todayKey ? "today" : "",
+               key === calState.sel ? "sel" : ""].filter(Boolean).join(" ");
+    return `<button type="button" class="${c}" data-day="${key}" aria-label="${escapeHtml(label)}">
+      <div class="cal-n"><span>${d.getDate()}</span>${tag}</div>${lines}
+      ${sells.length ? `<div class="cal-p ${cls(pnl)}">${signed(pnl, usd2)}</div>` : ""}</button>`;
+  }).join("");
+  grid.innerHTML = head + body;
+  $("calSummary").innerHTML = mDays
+    ? `거래한 날 <b>${mDays}일</b> · 매수 ${mBuy}건 (${usd2(mBuyAmt)}) · 매도 ${mSell}건 · 실현 <b class="${cls(mPnl)}">${signed(mPnl, usd2)}</b>`
+    : `<span class="muted">이 달에는 체결이 없습니다.</span>`;
+  grid.querySelectorAll("[data-day]").forEach(b => b.onclick = () => {
+    calState.sel = calState.sel === b.dataset.day ? null : b.dataset.day;
+    renderCalendar();
+  });
+  renderCalDetail(byDay);
+}
+
+function renderCalDetail(byDay) {
+  const el = $("calDetail");
+  const key = calState.sel;
+  if (!key) { el.innerHTML = `<div class="muted small">날짜를 누르면 그날 체결을 보여 줍니다.</div>`; return; }
+  const list = (byDay[key] || []).slice().sort((a, b) => String(a.time).localeCompare(String(b.time)));
+  const y = +key.slice(0, 4), info = calYears[y] || {};
+  const note = info.holidays?.[key] ? ` · 휴장 (${escapeHtml(info.holidays[key])})` : (info.halfDays?.[key] ? ` · ${escapeHtml(info.halfDays[key])}` : "");
+  if (!list.length) { el.innerHTML = `<div class="muted small"><b>${key}</b>${note} — 체결 없음</div>`; return; }
+  const pnl = list.filter(t => String(t.action).includes("SELL")).reduce((a, t) => a + Number(t.pnlKrw || 0), 0);
+  el.innerHTML = `<div class="small" style="margin-bottom:4px"><b>${key}</b> (미국 거래일)${note} · ${list.length}건
+    ${list.some(t => String(t.action).includes("SELL")) ? ` · 실현 <b class="${cls(pnl)}">${signed(pnl, usd2)}</b>` : ""}</div>
+    <div class="tbl-wrap"><table><thead><tr><th>한국 시각</th><th>종목</th><th>구분</th><th>수량</th><th>체결가</th><th>금액</th><th>손익</th><th>사유</th></tr></thead><tbody>
+    ${list.map(t => {
+      const sell = String(t.action).includes("SELL"), d = tradeUtc(t);
+      return `<tr><td>${d ? escapeHtml(KST_TIME.format(d)) : "-"}</td><td><b>${escapeHtml(t.coin || "")}</b></td>
+        <td class="${sell ? "down" : "up"}">${sell ? "▼" : "▲"} ${escapeHtml(ACT_LABEL[t.action] || t.action || "")}</td>
+        <td>${Number(t.units || 0)}주</td><td>${usd2(t.price)}</td><td>${usd2(t.amountKrw || Number(t.units || 0) * Number(t.price || 0))}</td>
+        <td class="${sell ? cls(t.pnlKrw) : ""}">${sell ? signed(t.pnlKrw, usd2) : ""}</td>
+        <td class="muted" title="${escapeHtml(t.reason || "")}">${escapeHtml(shortReason(t.reason))}</td></tr>`;
+    }).join("")}</tbody></table></div>`;
+}
+
+function calMove(delta) {
+  if (delta === 0) {
+    const now = new Date(ET_DAY.format(new Date()) + "T00:00:00");
+    calState.y = now.getFullYear(); calState.m = now.getMonth();
+  } else {
+    const d = new Date(calState.y, calState.m + delta, 1);
+    calState.y = d.getFullYear(); calState.m = d.getMonth();
+  }
+  calState.sel = null;
+  renderCalendar();
+}
+
 function showDeploy(open) {
   const card = $("deployCard");
   if (!card) return;
@@ -2003,6 +2130,7 @@ async function loadTradeHistory() {
     renderTradeRecords();
     renderHomeSummary();
     renderHomeRecent();
+    if ($("panel-trades") && !$("panel-trades").classList.contains("hidden")) renderCalendar();
   } catch (e) {
     console.error("매매 일지 조회 실패:", e);
   }
@@ -2151,6 +2279,10 @@ async function boot() {
     $("liveWarning").classList.toggle("hidden", $("botMode").value !== "LIVE");
   $("deployBtn").onclick = deployBot;
   $("deploySimBtn")?.addEventListener("click", deploySim);
+  $("calPrev")?.addEventListener("click", () => calMove(-1));
+  $("calNext")?.addEventListener("click", () => calMove(1));
+  $("calToday")?.addEventListener("click", () => calMove(0));
+  $("calCoin")?.addEventListener("change", (e) => { calState.coin = e.target.value; renderCalendar(); });
   // 종목 · 설정을 바꾸면 지난 결과를 지운다 (다른 설정의 성적으로 오해하지 않게)
   $("panel-bots")?.querySelector("#deployCard")?.addEventListener("change", (e) => {
     if (e.target.id !== "deploySimBtn" && $("deploySimBox")) $("deploySimBox").innerHTML = "";

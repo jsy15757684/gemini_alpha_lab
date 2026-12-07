@@ -454,3 +454,20 @@ tr.muma-sum td{font-weight:700; background:var(--surface-2)}
 .cc-table summary{cursor:pointer; color:var(--muted)}
 #perfCycles tr[data-cycle]{cursor:pointer}
 #perfCycles tr[data-cycle]:hover td{background:var(--surface-2)}
+
+/* 거래 달력 */
+.cal{display:grid; grid-template-columns:repeat(7, minmax(0, 1fr)); gap:4px}
+.cal-h{font-size:.72rem; color:var(--faint); text-align:center; padding:.2rem 0}
+.cal-d{background:var(--surface); border:1px solid var(--line); border-radius:8px; min-height:74px; padding:.3rem .4rem;
+  text-align:left; color:var(--text); font:inherit; display:flex; flex-direction:column; gap:2px; cursor:pointer}
+.cal-d:hover{border-color:var(--muted)}
+.cal-d.out{opacity:.35}
+.cal-d.wkend{background:transparent}
+.cal-d.today{border-color:var(--accent)}
+.cal-d.sel{outline:2px solid var(--accent); outline-offset:-1px}
+.cal-d.hol{background:rgba(255,255,255,.03)}
+.cal-n{font-size:.78rem; color:var(--muted); display:flex; justify-content:space-between; gap:.3rem}
+.cal-n .tag-mini{font-size:.64rem; color:var(--warn); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.cal-b{font-size:.72rem; font-family:var(--mono); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.cal-p{font-size:.76rem; font-family:var(--mono); font-weight:600; margin-top:auto}
+@media (max-width:640px){ .cal-d{min-height:56px; padding:.2rem} .cal-b{font-size:.64rem} .cal-n .tag-mini{display:none} }

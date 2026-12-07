@@ -785,6 +785,17 @@ def namuh_candles(symbol: str = Query(...), interval: str = Query("1h")):
             "candles": bars, "params": p.to_dict(), "dataSource": "namuh-plug"}
 
 
+@app.get("/api/calendar/us_market")
+def us_market_calendar(year: int):
+    """거래 달력용 — 그 해 미국장 휴장일 · 13:00 조기 마감일."""
+    from services.market_schedule import get_nyse_holidays, get_nyse_half_days
+    if not 2000 <= year <= 2100:
+        raise HTTPException(400, "연도가 올바르지 않습니다.")
+    return {"year": year,
+            "holidays": {d.isoformat(): n for d, n in get_nyse_holidays(year).items()},
+            "halfDays": {d.isoformat(): n for d, n in get_nyse_half_days(year).items()}}
+
+
 @app.get("/api/namuh/market_status")
 def namuh_market_status():
     """미국 증시 운영 시간, 서머타임 및 휴장일 판정 정보."""

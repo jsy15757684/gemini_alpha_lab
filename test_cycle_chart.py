@@ -65,6 +65,20 @@ srv = open(os.path.join(here, "server.py"), encoding="utf-8").read()
 check("API · 차트 · 사이클 표 클릭", '@app.get("/api/muma/cycle_chart")' in srv and "/api/muma/cycle_chart" in js
       and "renderCycleChart" in js and "tr[data-cycle]" in js, "")
 
+print("── 거래 달력 ──")
+import server   # noqa: E402
+from fastapi import HTTPException   # noqa: E402
+r = server.us_market_calendar(2026)
+check("미국장 휴장 · 조기 마감 달력 (12/25 휴장 · 12/24 · 11/27 13시 마감)",
+      "2026-12-25" in r["holidays"] and "2026-12-24" in r["halfDays"] and "2026-11-27" in r["halfDays"], "")
+try:
+    server.us_market_calendar(1800); ok = False
+except HTTPException as e:
+    ok = e.status_code == 400
+check("이상한 연도는 거부", ok, "")
+check("화면: 달력 · 미국 날짜 변환 · 날짜 누르면 체결 표",
+      all(x in js for x in ("renderCalendar", 'timeZone: "America/New_York"', "renderCalDetail", "/api/calendar/us_market")), "")
+
 print()
 print(f"통과 {len(PASS)} · 실패 {len(FAIL)}")
 sys.exit(1 if FAIL else 0)

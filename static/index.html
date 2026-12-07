@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;600&display=swap">
-<link rel="stylesheet" href="/static/css/style.css?v=6.4.0">
+<link rel="stylesheet" href="/static/css/style.css?v=6.5.0">
 </head>
 <body>
 
@@ -332,6 +332,21 @@
         </div>
 
         <div style="margin-top: 18px;">
+          <h3 class="perf-h">🗓 거래 달력</h3>
+          <div class="inline" style="gap:.5rem; margin:0 0 8px; flex-wrap:wrap; align-items:center">
+            <button class="btn btn-ghost btn-sm" id="calPrev" type="button" aria-label="이전 달">‹</button>
+            <b id="calTitle" style="min-width:7.5rem; text-align:center"></b>
+            <button class="btn btn-ghost btn-sm" id="calNext" type="button" aria-label="다음 달">›</button>
+            <button class="btn btn-ghost btn-sm" id="calToday" type="button">이번 달</button>
+            <select class="input" id="calCoin" style="max-width:150px" aria-label="종목"><option value="">전체 종목</option></select>
+            <span class="muted small">미국 거래일 기준 (LOC 정산은 한국 시간 다음 날 새벽)</span>
+          </div>
+          <div id="calSummary" class="small" style="margin:0 0 6px"></div>
+          <div id="calGrid" class="cal"></div>
+          <div id="calDetail" style="margin-top:8px"></div>
+        </div>
+
+        <div style="margin-top: 18px;">
           <h3 class="perf-h">📈 사이클 차트</h3>
           <div class="inline" style="gap:.5rem; margin:0 0 8px; flex-wrap:wrap">
             <select class="input" id="chartCycle" style="max-width:340px" aria-label="사이클 고르기"></select>
@@ -619,6 +634,6 @@
   </footer>
 </div>
 
-<script src="/static/js/app.js?v=7.5.0"></script>
+<script src="/static/js/app.js?v=7.6.0"></script>
 </body>
 </html>
