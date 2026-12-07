@@ -49,6 +49,15 @@ except ValueError:
     ok = True
 check("없는 사이클은 오류", ok, "")
 
+print("── 같은 날 끝나고 시작한 사이클 ──")
+tr2 = [T("2026-11-30 21:05:00", "BUY_CHUNK", 1, 40.0), T("2026-12-01 14:40:00", "SELL", 1, 44.0, 4.0),
+       T("2026-12-01 21:05:00", "BUY_CHUNK", 3, 38.0), T("2026-12-03 15:00:00", "SELL", 3, 42.0, 12.0)]
+c = m.cycle_chart(tr2, "B", "2026-12-01", prices)
+check("전량 매도한 날 시작한 새 사이클은 그 뒤 매수부터", [e["action"] for e in c["events"]] == ["BUY_CHUNK", "SELL"]
+      and c["events"][0]["price"] == 38.0 and c["avg"][-1]["avg"] == 38.0, f"{c['events']}")
+c = m.cycle_chart(tr2, "B", "2026-11-30", prices)
+check("앞 사이클은 그날 매도까지", [e["action"] for e in c["events"]] == ["BUY_CHUNK", "SELL"] and c["end"] == "2026-12-01", "")
+
 print("── 화면 연결 ──")
 here = os.path.dirname(os.path.abspath(__file__))
 js = open(os.path.join(here, "static/js/app.js"), encoding="utf-8").read()

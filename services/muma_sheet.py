@@ -327,19 +327,18 @@ def cycle_chart(trades: List[Dict[str, Any]], bot_id: str, start: str,
     rows = sorted((t for t in trades if (t.get("botId") or t.get("coin")) == bot_id
                    and (t.get("currency") == "USD" or t.get("broker") == "namuh")),
                   key=lambda t: t.get("time") or "")
-    # 그 시작일 이후 첫 매수부터 첫 전량 매도(SELL)까지
-    picked: List[Dict[str, Any]] = []
-    on = False
+    # cycles() 와 똑같이 전량 매도(SELL)마다 끊고, 첫 체결 날짜가 start 인 사이클을 고른다.
+    # (날짜로만 고르면 전량 매도한 날 바로 새 사이클이 시작될 때 앞 사이클의 매도를 집는다 — 2026-12-01 SOXL)
+    groups: List[List[Dict[str, Any]]] = []
+    cur: List[Dict[str, Any]] = []
     for t in rows:
-        day = str(t.get("time") or "")[:10]
-        act = str(t.get("action") or "")
-        if not on:
-            if day < start:
-                continue
-            on = True
-        picked.append(t)
-        if act == "SELL":
-            break
+        cur.append(t)
+        if str(t.get("action") or "") == "SELL":
+            groups.append(cur)
+            cur = []
+    if cur:
+        groups.append(cur)
+    picked = next((g for g in groups if str(g[0].get("time") or "")[:10] == start), [])
     if not picked:
         raise ValueError("그 사이클의 체결을 찾지 못했습니다.")
     closed = str(picked[-1].get("action")) == "SELL"
