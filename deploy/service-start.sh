@@ -33,6 +33,13 @@ else
     PROXY_ARGS="--no-proxy-headers"
 fi
 
+# 종료 때 처리 중인 요청을 기다리는 한도. 없으면 끝없이 기다리다 systemd 가
+# 90초 뒤 SIGKILL 로 죽인다 (12/08: 토큰 무효로 시세 조회가 줄줄이 밀려 있던
+# 워커가 그렇게 죽었다). 한도가 지나면 uvicorn 이 남은 요청을 끊고 정상 종료한다.
+# 봇 스레드는 daemon 이고 상태는 바뀔 때마다 저장돼 있으며, 종료 직전에 한 번 더 저장한다.
+GRACEFUL="${APP_GRACEFUL_SHUTDOWN_SEC:-15}"
+
 echo "[service] 127.0.0.1:${PORT} 에서 기동합니다"
 exec "$DIR/venv/bin/python3" -m uvicorn server:app \
-     --host 127.0.0.1 --port "${PORT}" ${PROXY_ARGS}
+     --host 127.0.0.1 --port "${PORT}" ${PROXY_ARGS} \
+     --timeout-graceful-shutdown "${GRACEFUL}"

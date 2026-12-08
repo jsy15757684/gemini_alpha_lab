@@ -152,6 +152,17 @@ async def _auth_gate(request: Request, call_next):
     return await call_next(request)
 
 
+@app.on_event("shutdown")
+def _shutdown_save():
+    """종료 직전 봇 상태를 한 번 더 저장한다 (평소에도 바뀔 때마다 저장된다)."""
+    try:
+        if bot_manager.bots:
+            bot_manager.persist()
+            logger.info(f"종료: 봇 상태 저장 ({len(bot_manager.bots)}개)")
+    except Exception as e:
+        logger.error(f"종료 중 봇 상태 저장 실패: {e}")
+
+
 @app.on_event("startup")
 def _startup_log():
     logger.info(f"프로세스 역할: {roles.ROLE}"
