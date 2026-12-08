@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;600&display=swap">
-<link rel="stylesheet" href="/static/css/style.css?v=6.5.1">
+<link rel="stylesheet" href="/static/css/style.css?v=6.6.0">
 </head>
 <body>
 
@@ -629,11 +629,25 @@
     </form>
   </dialog>
 
+  <dialog id="connDlg" class="dlg">
+    <form method="dialog">
+      <h3 style="margin:0 0 .3rem">나무증권 연결 상태</h3>
+      <p class="muted small" style="margin:0 0 .8rem">최근 나무증권 호출 결과입니다 (15초마다 갱신 · 이 화면은 새 호출을 하지 않습니다).
+        장 전 점검은 미국 거래일 09:00~09:29 ET(LOC 접수 30분 전)에 잔고를 한 번 조회해 인증 · 주문 경로를 봅니다. 주문은 내지 않습니다.</p>
+      <div id="connBody"></div>
+      <div id="connMsg" class="hidden"></div>
+      <div class="inline" style="justify-content:flex-end; gap:.5rem; margin-top:.8rem">
+        <button class="btn btn-ghost btn-sm" value="cancel" formnovalidate>닫기</button>
+        <button class="btn btn-primary btn-sm" id="connCheck" type="button">지금 점검</button>
+      </div>
+    </form>
+  </dialog>
+
   <footer class="foot">
     나무증권 미국 3배 레버리지 ETF · 시세를 받지 못하면 봇은 판단을 보류합니다
   </footer>
 </div>
 
-<script src="/static/js/app.js?v=7.6.1"></script>
+<script src="/static/js/app.js?v=7.7.0"></script>
 </body>
 </html>

@@ -1904,6 +1904,115 @@ function showDeploy(open) {
   if (open) card.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
+// ── 나무증권 상태 배지 ──
+// 잔고 결과(lastNamuhAccount)와 연결 감시(/api/namuh/conn)를 합쳐 하나로 보여 준다.
+// 12/08 토큰 무효 때 시세가 조용히 공개 시세로 넘어가 있었다 — 그런 상태를 여기서 바로 보이게 한다.
+let lastNamuhConn = null, lastNamuhConnErr = "";
+
+async function loadNamuhConn() {
+  try {
+    lastNamuhConn = await api("/api/namuh/conn");
+    lastNamuhConnErr = "";
+  } catch (e) {
+    lastNamuhConnErr = String(e.message || e);
+  }
+  renderNamuhPill();
+  if ($("connDlg")?.open) renderConnDlg();
+}
+
+const COMM_ERR_RE = /통신 오류|timed out|Timeout|Connection|RemoteDisconnected|Max retries|HTTP 5\d\d|429/i;
+
+function namuhPillState() {
+  const a = lastNamuhAccount, c = lastNamuhConn;
+  if (a && !a.connected) return ["", "나무증권 미연동"];
+  if (lastNamuhConnErr && !c) return ["bad", "나무증권 워커 응답 없음"];
+  if (c && c.state === "bad") return ["bad", c.label];
+  if (a && !a.balanceOk) {
+    // 잔고 조회가 실패한 이유는 대개 인증이 아니라 통신이다 (2026-09-30 22:19~22:27
+    // 나무증권 서버가 응답하지 않아 '인증 실패' 로 보였다). 이유를 가려서 적는다.
+    const comm = COMM_ERR_RE.test(String(a.error || ""));
+    return comm ? ["warn", "나무증권 응답 지연"] : ["bad", "나무증권 인증 실패"];
+  }
+  if (c && c.state === "warn") return ["warn", c.label];
+  if (a && a.balanceOk) {
+    const usdFmt = Number(a.usdAvailable || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+    return ["ok", `나무증권 연동 · $${usdFmt}`];
+  }
+  return ["", c ? c.label : "나무증권 확인 중…"];
+}
+
+function renderNamuhPill() {
+  const pill = $("namuhPill");
+  if (!pill) return;
+  const [cls, text] = namuhPillState();
+  pill.className = "pill" + (cls ? " " + cls : "");
+  pill.textContent = (cls === "bad" ? "⛔ " : cls === "warn" ? "⚠️ " : "") + text;
+  pill.title = "눌러서 연결 상태 · 장 전 점검 보기";
+}
+
+function agoText(sec) {
+  if (sec == null) return "-";
+  if (sec < 60) return `${sec}초 전`;
+  if (sec < 3600) return `${Math.floor(sec / 60)}분 전`;
+  if (sec < 86400) return `${Math.floor(sec / 3600)}시간 전`;
+  return `${Math.floor(sec / 86400)}일 전`;
+}
+
+function renderConnDlg() {
+  const box = $("connBody");
+  if (!box) return;
+  const c = lastNamuhConn, a = lastNamuhAccount;
+  const [cls, text] = namuhPillState();
+  const row = (k, v) => `<div class="kv-row"><span class="kv-k">${k}</span><span class="kv-v">${v}</span></div>`;
+  const ev = (o) => o ? `${agoText(o.ago)} · <span class="muted">${escapeHtml(o.message || "")}</span>` : "없음";
+  const color = cls === "ok" ? "var(--up)" : cls === "bad" ? "var(--down)" : cls === "warn" ? "#f59e0b" : "var(--muted)";
+  let html = `<div style="font-weight:600; color:${color}; margin-bottom:.5rem">${escapeHtml(text)}</div>`;
+  if (lastNamuhConnErr && !c) html += `<div class="alert alert-error">${escapeHtml(lastNamuhConnErr)}</div>`;
+  if (c) {
+    const th = c.tokenHours;
+    const pre = c.preflight;
+    html += row("마지막 정상 호출", agoText(c.lastOkAgo))
+      + row("토큰", th == null ? "-" : `${Number(th).toFixed(1)}시간 남음${th < 1 ? " (곧 자동 갱신)" : ""}`)
+      + row("인증 실패", ev(c.lastAuthFail))
+      + row("공개 시세 대체", ev(c.lastFallback))
+      + row("통신 실패", ev(c.lastFail))
+      + row("토큰 복구", ev(c.lastRecover))
+      + row("오늘 장 전 점검", pre
+          ? `<span style="color:${pre.ok ? "var(--up)" : "var(--down)"}">${pre.ok ? "✅ 통과" : "⛔ 실패"}</span> · ${agoText(pre.ago)}${pre.manual ? " (수동)" : ""}${pre.tries > 1 ? ` · ${pre.tries}번째` : ""}<br><span class="muted small">${escapeHtml(pre.message || "")}</span>`
+          : `아직 안 함 <span class="muted small">(미국 거래일 ${escapeHtml(c.preflightWindowEt || "")} ET 자동 · 실전 봇이 있을 때)</span>`);
+  }
+  if (a && a.connected && !a.balanceOk) html += row("잔고 조회", `<span class="muted">${escapeHtml(a.error || "실패")}</span>`);
+  box.innerHTML = html;
+}
+
+function openConnDlg() {
+  const dlg = $("connDlg");
+  if (!dlg) return;
+  setAlert($("connMsg"), "");
+  renderConnDlg();
+  dlg.showModal();
+  loadNamuhConn();
+}
+
+async function runPreflightNow() {
+  const btn = $("connCheck");
+  btn.disabled = true;
+  setAlert($("connMsg"), "점검 중… (잔고 조회 1건 · 주문 없음)", "warn");
+  try {
+    lastNamuhConn = await api("/api/namuh/preflight", { method: "POST" });
+    lastNamuhConnErr = "";
+    const pre = lastNamuhConn.preflight;
+    const ok = !!(pre && pre.ok);
+    setAlert($("connMsg"), ok ? "통과 — 인증 · 주문 경로 정상" : `실패 — ${pre ? pre.message : ""}`, ok ? "ok" : "error");
+  } catch (e) {
+    setAlert($("connMsg"), String(e.message || e), "error");
+  } finally {
+    btn.disabled = false;
+    renderNamuhPill();
+    renderConnDlg();
+  }
+}
+
 async function loadNamuhAccount() {
   try {
     const a = await api("/api/namuh/account");
@@ -1911,23 +2020,7 @@ async function loadNamuhAccount() {
     renderCapitalHint();
     renderCapitalAlert(a);
     renderHomeSummary();
-    const pill = $("namuhPill");
-    if (pill) {
-      if (!a.connected) {
-        pill.className = "pill"; pill.textContent = "나무증권 미연동";
-      } else if (a.balanceOk) {
-        const usdFmt = Number(a.usdAvailable || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-        pill.className = "pill ok"; pill.textContent = `나무증권 연동 · $${usdFmt}`;
-      } else {
-        // 잔고 조회가 실패한 이유는 대개 인증이 아니라 통신이다 (2026-09-30 22:19~22:27
-        // 나무증권 서버가 응답하지 않아 '인증 실패' 로 보였다). 이유를 가려서 적는다.
-        const err = String(a.error || "");
-        const comm = /통신 오류|timed out|Timeout|Connection|RemoteDisconnected|Max retries|HTTP 5\d\d|429/i.test(err);
-        pill.className = comm ? "pill warn" : "pill bad";
-        pill.textContent = comm ? "나무증권 응답 지연" : "나무증권 인증 실패";
-      }
-      pill.title = a.balanceOk ? "" : String(a.error || "");
-    }
+    renderNamuhPill();
 
     const stEl = $("namuhStatus");
     if (stEl) {
@@ -2385,16 +2478,19 @@ async function boot() {
     } catch (err) { setAlert($("peadAlert"), `켜기/끄기 실패: ${err.message}`, "error"); loadPead(); }
   };
   if ($("usMarketPill")) $("usMarketPill").onclick = () => loadUsMarketStatus();
+  if ($("namuhPill")) { $("namuhPill").style.cursor = "pointer"; $("namuhPill").onclick = openConnDlg; }
+  if ($("connCheck")) $("connCheck").onclick = runPreflightNow;
   if ($("macroGearPill")) $("macroGearPill").onclick = () => loadMacroRegime();
 
   $("healthRefresh")?.addEventListener("click", (e) => { e.preventDefault(); loadHealth(true); });
   loadHealth(false);
-  await Promise.allSettled([loadPrices(), loadBots(), loadTradeHistory(), loadNamuhAccount(), loadUsMarketStatus(), loadMacroRegime()]);
+  await Promise.allSettled([loadPrices(), loadBots(), loadTradeHistory(), loadNamuhAccount(), loadNamuhConn(), loadUsMarketStatus(), loadMacroRegime()]);
   timers.push(
     setInterval(loadPrices, 10000),
     setInterval(loadBots, 8000),
     setInterval(loadTradeHistory, 10000),
     setInterval(loadNamuhAccount, 120000),   // 잔고는 자주 안 바뀐다 · 호출 건수 절약
+    setInterval(loadNamuhConn, 15000),       // 연결 상태 — 새 NH 호출 없이 기록만 읽는다
     setInterval(loadUsMarketStatus, 15000),
     setInterval(loadMacroRegime, 30000),
     setInterval(() => loadHealth(false), 600000),

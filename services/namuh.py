@@ -14,6 +14,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 import requests
 
+from services import nh_watch
+
 logger = logging.getLogger(__name__)
 
 # 운영 / 모의투자 도메인.
@@ -346,13 +348,25 @@ def _nh_post(url: str, *, read: bool, auth: "Optional[NamuhAccount]" = None, **k
             if wait > 0:
                 time.sleep(wait)
             _nh_last_call = time.monotonic()
-        res = requests.post(url, **kwargs)
-        if auth is not None and not token_retried and _is_bad_token(res):
-            token_retried = True
-            bad = (kwargs["headers"].get("Authorization") or "").replace("Bearer ", "", 1)
-            if auth.recover_token(bad):
-                continue
+        try:
+            res = requests.post(url, **kwargs)
+        except Exception as e:
+            if auth is not None:
+                nh_watch.mark_fail(f"통신 오류: {type(e).__name__}")
+            raise
+        if auth is not None and _is_bad_token(res):
+            if not token_retried:
+                token_retried = True
+                bad = (kwargs["headers"].get("Authorization") or "").replace("Bearer ", "", 1)
+                if auth.recover_token(bad):
+                    continue
+            nh_watch.mark_fail("토큰 무효 (IGW40043) — 되살리지 못했습니다", auth=True)
             return res
+        if auth is not None:
+            if res.status_code == 200 and not _is_rate_limited(res):
+                nh_watch.mark_ok()
+            elif res.status_code != 200:
+                nh_watch.mark_fail(f"HTTP {res.status_code} · {url.rsplit('/', 1)[-1]}")
         if read and attempt < tries - 1 and _is_rate_limited(res):
             back = _NH_BACKOFF_SEC * (attempt + 1)
             logger.warning(f"나무증권 호출 한도 초과 — {back:.0f}초 뒤 다시 조회합니다 "
@@ -498,6 +512,7 @@ class NamuhAccount:
             self._load_token_from_disk()
             if self._token and self._token != bad_token:
                 logger.warning("나무증권 토큰이 무효라 다른 프로세스가 받아 둔 토큰으로 바꿉니다.")
+                nh_watch.mark_recover("토큰 무효 → 저장된 토큰으로 교체")
                 return True
             if time.time() - self._last_recover < 60:
                 self._token, self._token_expires_at = None, 0.0
@@ -506,6 +521,7 @@ class NamuhAccount:
             logger.warning("나무증권 토큰이 무효라 새로 발급합니다.")
             try:
                 self.get_token(force_refresh=True)
+                nh_watch.mark_recover("토큰 무효 → 새로 발급")
                 return True
             except NamuhError as e:
                 logger.warning(f"나무증권 토큰 재발급 실패: {e.message}")
@@ -776,6 +792,7 @@ class NamuhAccount:
                 return p
             except NamuhError as e:
                 logger.warning(f"나무증권 시세 실패, 공개 시세로 넘어갑니다 ({sym}): {e}")
+                nh_watch.mark_fallback(sym, e)
 
         # 2) 공개 시세 (Yahoo Finance). 출처가 다르다는 것을 숨기지 않는다.
         try:
@@ -813,6 +830,7 @@ class NamuhAccount:
                 }
             except NamuhError as e:
                 logger.warning(f"나무증권 틱 시세 실패, 공개 시세로 넘어갑니다 ({sym}): {e}")
+                nh_watch.mark_fallback(sym, e)
         p = self.get_price(sym)
         return {
             "symbol": sym,

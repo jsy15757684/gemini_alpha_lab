@@ -203,6 +203,13 @@ def _startup_log():
     global RESTORE_SUMMARY
     RESTORE_SUMMARY = bot_manager.restore(namuh_keystore.account)
 
+    # 나무증권 장 전 점검 (09:00~09:29 ET, 실전 봇이 있을 때만 · 주문 없음)
+    if roles.owns("namuh"):
+        from services import nh_watch
+        nh_watch.start(lambda: namuh_keystore.account,
+                       lambda: any(b.broker == "namuh" and b.mode == "LIVE" and b.is_running
+                                   for b in list(bot_manager.bots.values())))
+
     # 국내 PEAD 스윙 엔진 (기준선 기본 60일) (모의 전용 · 주문 없음). APP_PEAD=0 으로 끈다.
     if roles.owns("namuh") and \
             (os.getenv("APP_PEAD") or "1").strip().lower() not in ("0", "false", "no", "off"):
@@ -699,6 +706,21 @@ class NamuhKeyRequest(BaseModel):
 def namuh_stocks():
     """나무증권 지원 미국 ETF 종목 목록."""
     return {"stocks": [{"code": c, **info} for c, info in namuh.NAMUH_STOCKS.items()]}
+
+
+@app.get("/api/namuh/conn")
+def namuh_conn():
+    """상태 배지 — 최근 NH 호출 결과 요약. 새 호출을 하지 않는다."""
+    from services import nh_watch
+    return nh_watch.status(configured=namuh_keystore.account.configured)
+
+
+@app.post("/api/namuh/preflight")
+def namuh_preflight():
+    """장 전 점검을 지금 한 번 (잔고 조회 1건 · 주문 없음 · 30초에 한 번)."""
+    from services import nh_watch
+    nh_watch.run_preflight(namuh_keystore.account, manual=True)
+    return nh_watch.status(configured=namuh_keystore.account.configured)
 
 
 @app.get("/api/namuh/account")

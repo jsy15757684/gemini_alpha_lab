@@ -116,7 +116,8 @@ def _token_hours() -> Optional[float]:
 def gather() -> Dict[str, Any]:
     data: Dict[str, Any] = {"now": datetime.now(KST).isoformat(), "services": _service_states(),
                             "errors": _error_lines(), "tokenHours": _token_hours(), "problems": []}
-    for key, path in (("bots", "/api/bot/list"), ("trades", "/api/bot/trades"), ("account", "/api/namuh/account")):
+    for key, path in (("bots", "/api/bot/list"), ("trades", "/api/bot/trades"), ("account", "/api/namuh/account"),
+                      ("conn", "/api/namuh/conn")):
         try:
             data[key] = _worker(path)
         except Exception as e:
@@ -232,6 +233,13 @@ def build_parts(data: Dict[str, Any], server_now: Optional[datetime] = None):
     th = data.get("tokenHours")
     if th is not None:
         lines.append(f"  나무증권 토큰 {th:.1f}시간 남음")
+    conn = data.get("conn") or {}
+    if conn.get("state") in ("bad", "warn"):
+        (alerts if conn["state"] == "bad" else lines).append(
+            f"{'' if conn['state'] == 'bad' else '  ⚠️ '}{conn.get('label')}")
+    pre = conn.get("preflight")
+    if pre:
+        lines.append(f"  장 전 점검: {'통과' if pre.get('ok') else '실패'} · {pre.get('message', '')}")
 
     return alerts, lines
 
