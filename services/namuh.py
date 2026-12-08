@@ -295,6 +295,7 @@ _NH_BACKOFF_SEC = float(os.getenv("NAMUH_BACKOFF_SEC") or "2")   # 2·4·6초
 _NH_LOCK = threading.Lock()
 _nh_last_call = 0.0
 _RATE_LIMIT_CODES = {"IGW42903"}
+_BAD_TOKEN_CODES = {"IGW40043"}
 
 
 def _is_auth_error(e: "NamuhError") -> bool:
@@ -315,23 +316,49 @@ def _is_rate_limited(res) -> bool:
         return False
 
 
-def _nh_post(url: str, *, read: bool, **kwargs):
-    """NH 로 가는 모든 POST. read=False(주문)는 한 번만 보낸다."""
+def _is_bad_token(res) -> bool:
+    """게이트웨이가 토큰을 무효라고 돌려보냈나 (IGW40043 · HTTP 401)."""
+    if res.status_code == 401:
+        return True
+    try:
+        return str((res.json() or {}).get("rsp_cd", "")) in _BAD_TOKEN_CODES
+    except Exception:
+        return False
+
+
+def _nh_post(url: str, *, read: bool, auth: "Optional[NamuhAccount]" = None, **kwargs):
+    """NH 로 가는 모든 POST. read=False(주문)는 한 번만 보낸다.
+
+    auth 를 주면 헤더를 매번 그 계정 토큰으로 만든다. 토큰 무효(IGW40043)면
+    토큰을 되살리고 **한 번** 다시 보낸다 — 주문도 마찬가지다. 게이트웨이가
+    토큰 검사에서 돌려보낸 요청은 주문 시스템에 닿지 않았으므로 두 번 나갈 일이 없다.
+    """
     global _nh_last_call
     tries = (1 + _NH_RETRIES) if read else 1
     res = None
-    for attempt in range(tries):
+    token_retried = False
+    attempt = 0
+    while attempt < tries:
+        if auth is not None:
+            kwargs["headers"] = auth._headers()
         with _NH_LOCK:
             wait = _NH_MIN_INTERVAL - (time.monotonic() - _nh_last_call)
             if wait > 0:
                 time.sleep(wait)
             _nh_last_call = time.monotonic()
         res = requests.post(url, **kwargs)
+        if auth is not None and not token_retried and _is_bad_token(res):
+            token_retried = True
+            bad = (kwargs["headers"].get("Authorization") or "").replace("Bearer ", "", 1)
+            if auth.recover_token(bad):
+                continue
+            return res
         if read and attempt < tries - 1 and _is_rate_limited(res):
             back = _NH_BACKOFF_SEC * (attempt + 1)
             logger.warning(f"나무증권 호출 한도 초과 — {back:.0f}초 뒤 다시 조회합니다 "
                            f"({attempt + 1}/{_NH_RETRIES}) · {url.rsplit('/', 1)[-1]}")
             time.sleep(back)
+            attempt += 1
             continue
         return res
     return res
@@ -358,7 +385,8 @@ class NamuhAccount:
         self.account_no = str(account_no or "").strip().replace("-", "")
         self._token: Optional[str] = None
         self._token_expires_at: float = 0.0
-        self._token_lock = threading.Lock()
+        self._token_lock = threading.RLock()
+        self._last_recover = 0.0
 
     @property
     def configured(self) -> bool:
@@ -418,7 +446,11 @@ class NamuhAccount:
             if not force_refresh and self._token and now < (self._token_expires_at - 300):
                 return self._token
 
-            if not force_refresh and not self._token:
+            # 메모리 토큰이 없거나 만료면 발급 전에 디스크부터 본다. 다른 프로세스
+            # (화면 ↔ 워커)가 이미 새로 받아 뒀을 수 있다. 여기서 또 발급하면 NH 는
+            # 앞 토큰을 무효로 만들어, 그 프로세스가 IGW40043 을 받기 시작한다
+            # (12/08 실제로 화면 쪽 재발급이 워커 토큰을 죽였다).
+            if not force_refresh:
                 self._load_token_from_disk()
                 if self._token and time.time() < (self._token_expires_at - 300):
                     return self._token
@@ -449,6 +481,35 @@ class NamuhAccount:
             self._save_token_to_disk()
             logger.info(f"나무증권 OAuth2 토큰 발급/갱신 완료 (유효 {expires_in / 3600:.0f}시간)")
             return self._token
+
+    def recover_token(self, bad_token: str) -> bool:
+        """NH 가 토큰을 무효라고 할 때(IGW40043) 한 번 되살린다. 새 토큰이 생겼으면 True.
+
+        1) 다른 스레드가 이미 바꿨으면 그대로 쓴다.
+        2) 디스크에 다른 프로세스가 받은 유효 토큰이 있으면 그걸 쓴다 — 재발급하지
+           않으므로 상대 프로세스 토큰을 죽이지 않는다.
+        3) 그래도 없으면 새로 받는다. 단 60초에 한 번만 (재발급끼리 서로 죽이는
+           핑퐁·호출 건수 낭비를 막는다).
+        """
+        with self._token_lock:
+            if self._token and self._token != bad_token and time.time() < self._token_expires_at - 300:
+                return True
+            self._token, self._token_expires_at = None, 0.0
+            self._load_token_from_disk()
+            if self._token and self._token != bad_token:
+                logger.warning("나무증권 토큰이 무효라 다른 프로세스가 받아 둔 토큰으로 바꿉니다.")
+                return True
+            if time.time() - self._last_recover < 60:
+                self._token, self._token_expires_at = None, 0.0
+                return False
+            self._last_recover = time.time()
+            logger.warning("나무증권 토큰이 무효라 새로 발급합니다.")
+            try:
+                self.get_token(force_refresh=True)
+                return True
+            except NamuhError as e:
+                logger.warning(f"나무증권 토큰 재발급 실패: {e.message}")
+                return False
 
     def _headers(self, tr_id: str = "") -> Dict[str, str]:
         """나무증권은 TR ID 헤더를 쓰지 않는다. Bearer 토큰과 content-type 뿐이다.
@@ -484,7 +545,7 @@ class NamuhAccount:
                 "expected": sorted(want), "type": None, "message": ""}
         try:
             res = _nh_post(f"{trade_base_url()}/n2/acctinfo", read=True,
-                           headers=self._headers(), json={"Input_0": {}}, timeout=10)
+                           auth=self, json={"Input_0": {}}, timeout=10)
             data = res.json()
         except Exception as e:
             return {**base, "message": f"계좌 종류를 확인하지 못했습니다(통신 오류): {e}"}
@@ -591,7 +652,7 @@ class NamuhAccount:
             }
         }
         try:
-            res = _nh_post(endpoint, read=True, headers=self._headers(),
+            res = _nh_post(endpoint, read=True, auth=self,
                            json=body, timeout=10)
         except Exception as e:
             raise NamuhError(f"나무증권 잔고 조회 통신 오류: {e}")
@@ -662,7 +723,7 @@ class NamuhAccount:
             raise NamuhError("나무증권 계정 키가 설정되지 않았습니다.")
         try:
             res = _nh_post(f"{BASE_URL}/gbstock/quote/v1/current", read=True,
-                           headers=self._headers(),
+                           auth=self,
                                 json={"Input_0": {"iem_cd": sym}}, timeout=8)
             b = res.json()
         except Exception as e:
@@ -821,7 +882,7 @@ class NamuhAccount:
         for cur, name in ((MARGIN_USD, "usd"), (MARGIN_KRW, "krw")):
             try:
                 res = _nh_post(f"{trade_base_url()}/gbstock/inquiry/v1/buyableAmount", read=True,
-                               headers=self._headers(), timeout=10,
+                               auth=self, timeout=10,
                                json={"Input_0": {"act_no": self.account_no, "pcs_dit": "1", "fc_sec_trd_nat_cd": NAT_US,
                                                  "iem_cd": ticker, "wtm_cur_knd_cd": cur, "oss_orr_knd_cd": "1",
                                                  "ahi_nmn_pr_tp_cd": ORD_LIMIT}})
@@ -898,7 +959,7 @@ class NamuhAccount:
         if not want:
             return found
         for dt in self._order_dates():
-            res = _nh_post(f"{trade_base_url()}/gbstock/inquiry/v1/unexecuted", read=True, headers=self._headers(),
+            res = _nh_post(f"{trade_base_url()}/gbstock/inquiry/v1/unexecuted", read=True, auth=self,
                            json={"Input_0": {"orr_dt": dt, "act_no": self.account_no, "oss_sby_dit_cd": "0",
                                              "sot_dit": "1", "ost_cns_dit": "0"}}, timeout=10)
             try:
@@ -1077,7 +1138,7 @@ class NamuhAccount:
         try:
             # 주문은 재시도하지 않는다 (read=False)
             res = _nh_post(f"{trade_base_url()}/gbstock/order/v1/buy", read=False,
-                           headers=self._headers(), json={"Input_0": inp}, timeout=10)
+                           auth=self, json={"Input_0": inp}, timeout=10)
         except NamuhError:
             raise
         except Exception as e:
@@ -1193,7 +1254,7 @@ class NamuhAccount:
 
         try:
             res = _nh_post(f"{trade_base_url()}/gbstock/order/v1/cancel", read=False,
-                           headers=self._headers(), json={"Input_0": inp}, timeout=10)
+                           auth=self, json={"Input_0": inp}, timeout=10)
             data = res.json()
         except Exception as e:
             raise NamuhError(f"나무증권 주문 취소 통신 오류: {e}")
@@ -1322,7 +1383,7 @@ class NamuhAccount:
 
         try:
             res = _nh_post(f"{trade_base_url()}/gbstock/order/v1/sell", read=False,
-                           headers=self._headers(), json={"Input_0": inp}, timeout=10)
+                           auth=self, json={"Input_0": inp}, timeout=10)
         except NamuhError:
             raise
         except Exception as e:
