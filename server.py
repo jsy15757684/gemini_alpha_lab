@@ -313,7 +313,8 @@ def prices():
 class DeployRequest(BaseModel):
     coin: str = "TQQQ"
     interval: str = "1d"
-    mode: str = "LIVE"
+    # 기본값을 두지 않는다 — 실주문 봇은 요청에 "LIVE" 가 명시됐을 때만 만든다
+    mode: str = ""
     capitalKrw: float = 1_000.0   # 미국 ETF는 달러($) 기준
     broker: str = "namuh"
     params: Dict[str, Any] = {}
@@ -379,9 +380,11 @@ def deploy_bot(req: DeployRequest):
         raise HTTPException(400, f"나무증권 지원 종목이 아닙니다: {coin} (지원: {', '.join(namuh.NAMUH_STOCKS.keys())})")
     if req.capitalKrw < 10:
         raise HTTPException(400, "미국주식 운용 자본은 $10 이상이어야 합니다.")
-    mode = req.mode.upper()
-    if mode != "LIVE":
+    mode = req.mode.strip().upper()
+    if mode == "PAPER":
         raise HTTPException(400, "모의투자(PAPER) 모드는 제거되었습니다. 실전(LIVE) 모드만 가동할 수 있습니다.")
+    if mode != "LIVE":
+        raise HTTPException(400, "mode 에 LIVE 를 명시해야 봇을 만듭니다 (실주문이 나갑니다).")
 
     try:
         namuh.get_price(coin)
