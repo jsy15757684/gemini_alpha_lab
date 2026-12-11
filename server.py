@@ -313,7 +313,7 @@ def prices():
 class DeployRequest(BaseModel):
     coin: str = "TQQQ"
     interval: str = "1d"
-    mode: str = "PAPER"
+    mode: str = "LIVE"
     capitalKrw: float = 1_000.0   # 미국 ETF는 달러($) 기준
     broker: str = "namuh"
     params: Dict[str, Any] = {}
@@ -380,8 +380,8 @@ def deploy_bot(req: DeployRequest):
     if req.capitalKrw < 10:
         raise HTTPException(400, "미국주식 운용 자본은 $10 이상이어야 합니다.")
     mode = req.mode.upper()
-    if mode not in ("PAPER", "LIVE"):
-        raise HTTPException(400, "mode 는 PAPER 또는 LIVE 여야 합니다.")
+    if mode != "LIVE":
+        raise HTTPException(400, "모의투자(PAPER) 모드는 제거되었습니다. 실전(LIVE) 모드만 가동할 수 있습니다.")
 
     try:
         namuh.get_price(coin)

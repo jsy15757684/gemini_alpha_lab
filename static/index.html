@@ -97,13 +97,6 @@
               <select class="input" id="botInterval"></select>
             </div>
             <div>
-              <label class="label">매매 모드</label>
-              <select class="input" id="botMode">
-                <option value="PAPER" selected>모의투자 (주문 안 나감)</option>
-                <option value="LIVE" id="optBotLive">실전 (나무증권 실주문)</option>
-              </select>
-            </div>
-            <div>
               <label class="label" id="lblBotCapital">운용 자본 ($)</label>
               <input class="input" type="number" id="botCapital" value="1000" min="10" step="10">
               <div class="muted small" id="capitalHint" style="margin-top:.35rem">잔고 확인 중…</div>
@@ -207,9 +200,8 @@
             <div class="params" id="botParams"></div>
           </div>
 
-          <div class="alert alert-danger hidden" id="liveWarning">
-            <b>실전 모드</b>는 나무증권 계좌에서 실제 달러로 주문을 냅니다. 손실이 발생할 수 있습니다.
-            먼저 모의투자로 전략을 확인하세요.
+          <div class="alert alert-danger" id="liveWarning">
+            <b>실전 모드</b>: 나무증권 계좌에서 실제 달러로 주문을 냅니다. 손실이 발생할 수 있습니다.
           </div>
 
           <!-- 전략별 경고문이 길어서 이 버튼이 화면 밖으로 밀렸다. 실제로
@@ -399,11 +391,6 @@
               <option value="BUY">매수 전체</option>
               <option value="SELL">매도 전체</option>
             </select>
-            <select class="input input-sm" id="tradeFilterMode">
-              <option value="ALL">전체 모드</option>
-              <option value="LIVE">실전 (LIVE)</option>
-              <option value="PAPER">모의 (PAPER)</option>
-            </select>
           </div>
         </div>
 
@@ -568,7 +555,7 @@
           <div id="namuhStatus" class="kv"></div>
 
           <div class="notice" style="margin-top: 12px;">
-            <b>나무증권 Namuh PLUG REST OpenAPI</b>를 통해 미국 3배 레버리지 ETF(TQQQ · SOXL · UPRO · TECL · FNGU · BULZ · HIBL · CURE)를 24시간 자동 매매합니다.
+            <b>나무증권 Namuh PLUG REST OpenAPI</b>를 통해 미국 3배 레버리지 ETF(DFEN · SOXL · TECL · TQQQ · KORU · LABU · UTSL)를 24시간 자동 매매합니다.
           </div>
 
           <div id="namuhKeyForm" style="margin-top: 14px;">
@@ -648,6 +635,6 @@
   </footer>
 </div>
 
-<script src="/static/js/app.js?v=7.7.0"></script>
+<script src="/static/js/app.js?v=7.7.1"></script>
 </body>
 </html>

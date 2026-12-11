@@ -171,17 +171,17 @@ LIMIT_SLIP_PCT = float(os.getenv("NAMUH_LIMIT_SLIP_PCT") or "0.5")
 # 종목을 늘리려면 여기에 추가하면 된다 — 서버가 이 목록으로 배포를 검증한다.
 #
 # 거래소 코드는 나무증권 종목 마스터(m_gtsstock.mst)와 대조해 확인했다
-# (NQQ=나스닥, NYY=뉴욕). 처음 5종 모두 일치한다.
-# 2026-12-03 BULZ · HIBL · CURE 추가 — 나무증권 시세 조회로 거래 가능 확인 (모두 NYSE Arca).
+# (NQQ=나스닥, NYY=뉴욕).
+# 2026-12-12 2023~2026 무한매수법 시뮬레이션 V2.2·V3.0 상위 5종 합집합(6종) + 유틸리티·전력(UTSL) 7종 구성
+# (V2.2 Top5: DFEN·SOXL·TECL·KORU·TQQQ / V3.0 Top5: DFEN·TQQQ·LABU·SOXL·TECL + UTSL — TQQQ=NASDAQ, 나머지 NYSE Arca).
 NAMUH_STOCKS: Dict[str, Dict[str, str]] = {
-    "TQQQ": {"name": "ProShares UltraPro QQQ (나스닥 3배)", "market": "NASDAQ", "leverage": "3x", "currency": "USD"},
+    "DFEN": {"name": "Direxion Daily Aerospace & Defense Bull 3X (항공우주·방산 3배)", "market": "NYSE", "leverage": "3x", "currency": "USD"},
     "SOXL": {"name": "Direxion Daily Semiconductor Bull 3X (반도체 3배)", "market": "NYSE", "leverage": "3x", "currency": "USD"},
-    "UPRO": {"name": "ProShares UltraPro S&P500 (S&P500 3배)", "market": "NYSE", "leverage": "3x", "currency": "USD"},
     "TECL": {"name": "Direxion Daily Technology Bull 3X (기술주 3배)", "market": "NYSE", "leverage": "3x", "currency": "USD"},
-    "FNGU": {"name": "MicroSectors FANG+ 3X (빅테크 3배)", "market": "NYSE", "leverage": "3x", "currency": "USD"},
-    "BULZ": {"name": "MicroSectors FANG & Innovation 3X (빅테크·혁신 3배)", "market": "NYSE", "leverage": "3x", "currency": "USD"},
-    "HIBL": {"name": "Direxion Daily S&P 500 High Beta Bull 3X (S&P 고베타 3배)", "market": "NYSE", "leverage": "3x", "currency": "USD"},
-    "CURE": {"name": "Direxion Daily Healthcare Bull 3X (헬스케어 3배)", "market": "NYSE", "leverage": "3x", "currency": "USD"},
+    "TQQQ": {"name": "ProShares UltraPro QQQ (나스닥 3배)", "market": "NASDAQ", "leverage": "3x", "currency": "USD"},
+    "KORU": {"name": "Direxion Daily MSCI South Korea Bull 3X (한국 3배)", "market": "NYSE", "leverage": "3x", "currency": "USD"},
+    "LABU": {"name": "Direxion Daily S&P Biotech Bull 3X (바이오테크 3배)", "market": "NYSE", "leverage": "3x", "currency": "USD"},
+    "UTSL": {"name": "Direxion Daily Utilities Bull 3X (유틸리티·전력 3배)", "market": "NYSE", "leverage": "3x", "currency": "USD"},
 }
 
 

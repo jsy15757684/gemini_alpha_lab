@@ -341,18 +341,12 @@ function setMarket(market = "stock") {
 async function deployBot() {
   const btn = $("deployBtn");
   setAlert($("deployError"), null);
-  const mode = $("botMode").value;
+  const mode = "LIVE";
   const isStock = currentMarket === "stock";
 
   // 만들기 **전에** 무엇이 만들어지는지 그대로 보여준다.
-  //
-  // 화면에서 드롭다운을 안 바꾸면 조용히 기본값으로 만들어진다. 실제로
-  // 모의투자·24h·원전LOC 로 세 번 연속 만들어졌는데, 봇이 뜬 뒤 로그를
-  // 봐야 알 수 있었다. 값을 눈앞에 늘어놓으면 그 자리에서 잡힌다.
   const params = readParams("bp_");
-  const modeLabel = mode === "LIVE"
-    ? (isStock ? "실전 — 나무증권 실주문 (미국 달러)" : "실전 — 빗썸 실주문 (원화)")
-    : "모의투자 — 주문이 나가지 않습니다";
+  const modeLabel = "실전 — 나무증권 실주문 (미국 달러)";
   const curr = isStock ? "$" : "원";
   const summary = ["이 설정으로 봇을 만듭니다.", ""];
   summary.push(`종목      : ${$("botCoin").value}`);
@@ -376,9 +370,7 @@ async function deployBot() {
       }
   }
   summary.push("");
-  summary.push(mode === "LIVE"
-    ? "⚠️ 실제 주문이 나가며 손실이 발생할 수 있습니다. 계속하시겠습니까?"
-    : "위 설정이 맞습니까? (틀리면 취소하고 화면에서 고치세요)");
+  summary.push("⚠️ 실제 주문이 나가며 손실이 발생할 수 있습니다. 계속하시겠습니까?");
   if (!confirm(summary.join("\n"))) return;
   btn.disabled = true; btn.textContent = "가동 중…";
   try {
@@ -2366,10 +2358,7 @@ async function boot() {
   if ($("exportTradesCsvBtn")) $("exportTradesCsvBtn").onclick = exportTradesToCsv;
   if ($("tradeFilterCoin")) $("tradeFilterCoin").onchange = renderTradeRecords;
   if ($("tradeFilterAction")) $("tradeFilterAction").onchange = renderTradeRecords;
-  if ($("tradeFilterMode")) $("tradeFilterMode").onchange = renderTradeRecords;
 
-  $("botMode").onchange = () =>
-    $("liveWarning").classList.toggle("hidden", $("botMode").value !== "LIVE");
   $("deployBtn").onclick = deployBot;
   $("deploySimBtn")?.addEventListener("click", deploySim);
   $("calPrev")?.addEventListener("click", () => calMove(-1));

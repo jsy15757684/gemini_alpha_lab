@@ -34,7 +34,11 @@ class TestNamuhIntegration(unittest.TestCase):
     def test_namuh_stocks_catalog(self):
         self.assertIn("TQQQ", NAMUH_STOCKS)
         self.assertIn("SOXL", NAMUH_STOCKS)
-        self.assertIn("UPRO", NAMUH_STOCKS)
+        self.assertIn("DFEN", NAMUH_STOCKS)
+        self.assertIn("TECL", NAMUH_STOCKS)
+        self.assertIn("KORU", NAMUH_STOCKS)
+        self.assertIn("LABU", NAMUH_STOCKS)
+        self.assertIn("UTSL", NAMUH_STOCKS)
         self.assertEqual(NAMUH_STOCKS["TQQQ"]["currency"], "USD")
         # 3배 레버리지 ETF 만 취급한다 (개별주 제거)
         self.assertNotIn("AAPL", NAMUH_STOCKS)

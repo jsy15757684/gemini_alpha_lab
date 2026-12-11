@@ -140,13 +140,13 @@ except Exception as e:
 
 print("\n── 취급 종목 (3배 레버리지 ETF 만) ──")
 from services.namuh import NAMUH_STOCKS   # noqa: E402
-check("3배 ETF 8종만 남아 있다", set(NAMUH_STOCKS) == {"TQQQ", "SOXL", "UPRO", "TECL", "FNGU", "BULZ", "HIBL", "CURE"},
+check("3배 ETF 7종만 남아 있다", set(NAMUH_STOCKS) == {"DFEN", "SOXL", "TECL", "TQQQ", "KORU", "LABU", "UTSL"},
       " · ".join(sorted(NAMUH_STOCKS)))
 check("1배 개별주가 없다", all(v["leverage"] == "3x" for v in NAMUH_STOCKS.values()),
       "NVDA·AAPL·TSLA 제거됨")
 check("거래소 코드가 종목 마스터와 맞다",
       NAMUH_STOCKS["TQQQ"]["market"] == "NASDAQ"
-      and all(NAMUH_STOCKS[t]["market"] == "NYSE" for t in ("SOXL", "UPRO", "TECL", "FNGU", "BULZ", "HIBL", "CURE")),
+      and all(NAMUH_STOCKS[t]["market"] == "NYSE" for t in ("DFEN", "SOXL", "TECL", "KORU", "LABU", "UTSL")),
       "TQQQ=NQQ 나스닥 · 나머지 NYY 뉴욕")
 _srv = open("server.py", encoding="utf-8").read()
 check("서버가 목록에 없는 종목의 배포를 막는다",
@@ -154,6 +154,10 @@ check("서버가 목록에 없는 종목의 배포를 막는다",
 _trd = open("services/trader.py", encoding="utf-8").read()
 check("목록에서 빠진 종목의 봇은 재가동하지 않는다",
       "지원하지 않는 해외주식 종목이라 재가동하지 않습니다" in _trd, "restore 가드")
+check("모의투자(PAPER) 배포를 막는다",
+      "모의투자(PAPER) 모드는 제거되었습니다" in _srv, "deploy LIVE 전용 가드")
+check("기존 모의투자(PAPER) 봇은 재가동하지 않는다",
+      "모의투자(PAPER) 모드는 제거되어 재가동하지 않습니다" in _trd, "restore LIVE 전용 가드")
 
 print("\n── 모의/실계좌 도메인 분리 ──")
 _prev_mock = os.environ.get("NAMUH_MOCK")

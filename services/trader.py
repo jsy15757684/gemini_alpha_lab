@@ -2852,6 +2852,16 @@ class BotManager:
                 held += 1
                 continue
 
+            if bot.mode != "LIVE":
+                if r.get("wasRunning"):
+                    msg = "모의투자(PAPER) 모드는 제거되어 재가동하지 않습니다."
+                    bot.log("WARNING", msg); notes.append(f"[{bot.bot_id}] {msg}")
+                    bot.is_running = False
+                    held += 1
+                else:
+                    bot.log("INFO", "이전에 정지된 모의투자 봇입니다. 재가동하지 않습니다.")
+                continue
+
             if not r.get("wasRunning"):
                 bot.log("INFO", "이전에 정지된 상태로 복원되었습니다. 재가동하지 않습니다.")
                 continue
