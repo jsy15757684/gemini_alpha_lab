@@ -193,6 +193,8 @@ class TradingBot:
         self._cancel_check_at = 0.0                    # 다음 LOC 취소 확인 시각
         # 매수만 멈춤 — 새 회차(첫 매수 포함)를 내지 않는다. 익절 매도 · 쿼터 대응은 계속한다.
         self.buy_paused = False
+        # 이번 사이클 끝나면 멈춤 — 전량 매도로 사이클이 끝나는 순간 매수 멈춤으로 바뀐다
+        self.stop_after_cycle = False
         # 계좌 수량이 봇 장부보다 적다 (봇이 산 주식을 앱에서 판 듯) — {account, ledger, at}
         self.ledger_gap: Optional[Dict[str, Any]] = None
         self.quarter_session: Optional[str] = None     # 쿼터손절 · 소진 스플릿을 한 미국 세션 (하루 한 번)
@@ -922,6 +924,44 @@ class TradingBot:
                 self.log("INFO", f"▶ 매수 다시 시작 — 다음 장부터 {self.pos.turn + 1}회차를 냅니다")
             self._persist()
             return {"buyPaused": paused, "canceled": canceled}
+
+    def _cycle_ended(self) -> None:
+        """포지션이 비었다 = 사이클 끝. '이번 사이클 끝나면 멈춤' 이 걸려 있으면 매수 멈춤으로 바꾼다.
+
+        주문 잠금 안(체결 처리 중)에서 불리므로 set_buy_paused 를 부르지 않고 값만 바꾼다.
+        막 사이클이 끝난 참이라 걸린 매수 LOC 가 없다 (익절한 날은 새 회차를 내지 않는다).
+        """
+        if not self.stop_after_cycle:
+            return
+        self.stop_after_cycle = False
+        self.buy_paused = True
+        self.log("INFO", "🏁 사이클 종료 — 예약대로 새 사이클을 시작하지 않습니다 (매수 멈춤). "
+                         "다시 돌리려면 '매수 재개', 끝내려면 봇을 정지하세요.")
+
+    def set_stop_after_cycle(self, on: bool) -> Dict[str, Any]:
+        """이번 사이클 끝나면 멈춤 예약 / 취소. 지금 포지션이 없으면 바로 매수 멈춤."""
+        on = bool(on)
+        with self._order_lock:
+            if on and not self.pos.open:
+                already = self.buy_paused
+                self.stop_after_cycle = False
+            else:
+                already = None
+                changed = on != self.stop_after_cycle
+                self.stop_after_cycle = on
+                if changed:
+                    self.log("INFO", f"🏁 이번 사이클 끝나면 멈춤 — 예약 (지금 {self.pos.turn}/{self.params.splitCount}회차 · "
+                                     "매수 · 익절은 평소대로, 전량 매도로 끝나면 새 사이클을 시작하지 않습니다)"
+                             if on else "🏁 '사이클 끝나면 멈춤' 예약 취소 — 사이클이 끝나면 평소처럼 새 사이클을 시작합니다")
+                    self._persist()
+        if already is not None:
+            # 들고 있는 게 없으면 '이번 사이클' 이 이미 끝난 셈 — 바로 매수 멈춤 (오늘 걸린 첫 매수 LOC 는 거둬들인다)
+            r = {"stopAfterCycle": False, "buyPaused": True, "immediate": True}
+            if not already:
+                r.update(self.set_buy_paused(True))
+                self.log("INFO", "🏁 지금 포지션이 없어 새 사이클을 바로 멈췄습니다 (매수 멈춤)")
+            return r
+        return {"stopAfterCycle": self.stop_after_cycle, "buyPaused": self.buy_paused, "immediate": False}
 
     def reconcile_to_account(self) -> Dict[str, Any]:
         """계좌 수량이 장부보다 적을 때 장부를 계좌에 맞춘다 — 빠진 주식은 앱에서 직접 판 것으로 적는다.
@@ -2162,6 +2202,7 @@ class TradingBot:
                              f"(1회분할금 {before / self.params.splitCount:,.2f} → {self.seed_krw / self.params.splitCount:,.2f})")
         self.log("SELL", f"전량 매도 {units:.4f} {self.coin} @ {p_str} | "
                          f"손익 {pnl_str} ({pnl_pct:+.2f}%) | 사유: {reason}")
+        self._cycle_ended()
         self._persist()
 
     def _book_partial_sell(self, sold: float, price: float, reason: str, note: str = "") -> None:
@@ -2186,6 +2227,7 @@ class TradingBot:
             self.pos = Position()
             self.budget_carryover = 0.0
             self.loc_session = None
+            self._cycle_ended()
         self._persist()
 
     @_order_locked(buy=False)
@@ -2266,6 +2308,7 @@ class TradingBot:
             "sellOrder": dict(self.sell_order) if self.sell_order else None,
             "sellSession": self.sell_session,
             "buyPaused": self.buy_paused,
+            "stopAfterCycle": self.stop_after_cycle,
             "ledgerGap": self.ledger_gap,
             "quarterSession": self.quarter_session,
             "splitBudget": self.split_budget,
@@ -2304,6 +2347,7 @@ class TradingBot:
         bot.sell_order = d.get("sellOrder") or None
         bot.sell_session = d.get("sellSession")
         bot.buy_paused = bool(d.get("buyPaused", False))
+        bot.stop_after_cycle = bool(d.get("stopAfterCycle", False))
         bot.ledger_gap = d.get("ledgerGap")
         bot.quarter_session = d.get("quarterSession")
         bot.split_budget = d.get("splitBudget") or None
@@ -2400,6 +2444,7 @@ class TradingBot:
             "initialKrw": round(self.initial_krw, 2 if self.currency == "USD" else 0),
             "seedKrw": round(self._seed(), 2),
             "buyPaused": self.buy_paused,
+            "stopAfterCycle": self.stop_after_cycle,
             "ledgerGap": self.ledger_gap,
             "orderPreview": self._order_preview(price) if self.currency == "USD" else None,
             "equityKrw": round(equity, 2 if self.currency == "USD" else 0),
@@ -2563,6 +2608,10 @@ class BotManager:
     def set_buy_paused(self, bot_id: str, paused: bool) -> Optional[Dict[str, Any]]:
         b = self.get(bot_id)
         return b.set_buy_paused(paused) if b else None
+
+    def set_stop_after_cycle(self, bot_id: str, on: bool) -> Optional[Dict[str, Any]]:
+        b = self.get(bot_id)
+        return b.set_stop_after_cycle(on) if b else None
 
     def update_settings(self, bot_id: str, changes: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         b = self.get(bot_id)

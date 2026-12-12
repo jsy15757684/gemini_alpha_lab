@@ -203,6 +203,11 @@ def _startup_log():
     global RESTORE_SUMMARY
     RESTORE_SUMMARY = bot_manager.restore(namuh_keystore.account)
 
+    # 장부 자동 백업 (하루 한 번 · 30일 보관)
+    if roles.owns("namuh"):
+        from services import ledger_backup
+        ledger_backup.start()
+
     # 나무증권 장 전 점검 (09:00~09:29 ET, 실전 봇이 있을 때만 · 주문 없음)
     if roles.owns("namuh"):
         from services import nh_watch
@@ -386,14 +391,20 @@ def deploy_bot(req: DeployRequest):
     if mode != "LIVE":
         raise HTTPException(400, "mode 에 LIVE 를 명시해야 봇을 만듭니다 (실주문이 나갑니다).")
 
+    if not namuh_keystore.account.configured:
+        raise HTTPException(400, "실전(LIVE) 가동 전에 나무증권 API 키를 등록해야 합니다.")
+    # 나무증권 시세로 확인한다. get_price 는 나무증권이 실패하면 공개 시세(Yahoo)로 넘어가
+    # 통과하므로, 나무증권에서 거래할 수 없는 종목도 봇이 만들어지고 그날 밤 주문에서야 실패한다.
     try:
-        namuh.get_price(coin)
+        q = namuh_keystore.account.quote(coin)
+        if float(q.get("price") or 0) <= 0:
+            raise namuh.NamuhError(f"{coin} 현재가가 0 입니다.")
     except Exception as e:
-        raise HTTPException(503, f"{coin} 시세를 받지 못해 봇을 가동할 수 없습니다: {e}")
+        msg = getattr(e, "message", None) or str(e)
+        raise HTTPException(503, f"나무증권에서 {coin} 시세를 받지 못해 봇을 만들지 않습니다 — "
+                                 f"나무증권에서 거래할 수 없는 종목이거나 연결 문제입니다: {msg[:160]}")
 
     if mode == "LIVE":
-        if not namuh_keystore.account.configured:
-            raise HTTPException(400, "실전(LIVE) 가동 전에 나무증권 API 키를 등록해야 합니다.")
         test = namuh_keystore.account.test_connection()
         if not test.get("success"):
             raise HTTPException(400, f"나무증권 실계좌 연결 실패: {test.get('message')}")
@@ -588,6 +599,22 @@ def bot_pause_buy(req: PauseBuyRequest):
     if roles.ROLE == "crypto" and not bot_manager.get(req.botId):
         return _worker_or_raise("POST", "/api/bot/pause_buy", req.dict())
     r = bot_manager.set_buy_paused(req.botId, req.paused)
+    if r is None:
+        raise HTTPException(404, f"봇을 찾을 수 없습니다: {req.botId}")
+    return {"success": True, "botId": req.botId, **r}
+
+
+class StopAfterCycleRequest(BaseModel):
+    botId: str
+    on: bool = True
+
+
+@app.post("/api/bot/stop_after_cycle")
+def bot_stop_after_cycle(req: StopAfterCycleRequest):
+    """이번 사이클 끝나면 멈춤 예약 / 취소 — 사이클이 끝나는 순간 매수 멈춤으로 바뀐다."""
+    if roles.ROLE == "crypto" and not bot_manager.get(req.botId):
+        return _worker_or_raise("POST", "/api/bot/stop_after_cycle", req.dict())
+    r = bot_manager.set_stop_after_cycle(req.botId, req.on)
     if r is None:
         raise HTTPException(404, f"봇을 찾을 수 없습니다: {req.botId}")
     return {"success": True, "botId": req.botId, **r}

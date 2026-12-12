@@ -113,9 +113,21 @@ def _token_hours() -> Optional[float]:
         return None
 
 
+def _backup_status() -> Optional[Dict[str, Any]]:
+    """data/backups 의 날짜 폴더 (장부 자동 백업 · services/ledger_backup.py)."""
+    root = os.path.join(os.path.dirname(TOKEN_FILE), "backups")
+    try:
+        days = sorted(n for n in os.listdir(root)
+                      if re.match(r"^\d{4}-\d{2}-\d{2}$", n) and os.path.isdir(os.path.join(root, n)))
+    except OSError:
+        return None
+    return {"count": len(days), "latest": days[-1] if days else None}
+
+
 def gather() -> Dict[str, Any]:
     data: Dict[str, Any] = {"now": datetime.now(KST).isoformat(), "services": _service_states(),
-                            "errors": _error_lines(), "tokenHours": _token_hours(), "problems": []}
+                            "errors": _error_lines(), "tokenHours": _token_hours(), "backup": _backup_status(),
+                            "problems": []}
     for key, path in (("bots", "/api/bot/list"), ("trades", "/api/bot/trades"), ("account", "/api/namuh/account"),
                       ("conn", "/api/namuh/conn")):
         try:
@@ -176,6 +188,8 @@ def build_parts(data: Dict[str, Any], server_now: Optional[datetime] = None):
         run = "" if b.get("isRunning") else " · ⏸ 정지"
         if b.get("buyPaused"):
             run += " · ⏸ 매수 멈춤"
+        if b.get("stopAfterCycle"):
+            run += " · 🏁 사이클 끝나면 멈춤"
         if b.get("orderHold"):
             alerts.append(f"{b['coin']} 결과를 모르는 주문으로 멈춤")
             run += f" · 🛑 결과 모르는 주문으로 멈춤 ({(b['orderHold'] or {}).get('at', '')})"
@@ -237,6 +251,18 @@ def build_parts(data: Dict[str, Any], server_now: Optional[datetime] = None):
     if conn.get("state") in ("bad", "warn"):
         (alerts if conn["state"] == "bad" else lines).append(
             f"{'' if conn['state'] == 'bad' else '  ⚠️ '}{conn.get('label')}")
+    bk = data.get("backup")
+    if bk is not None:
+        latest = bk.get("latest")
+        stale = True
+        if latest:
+            try:
+                stale = (server_now.date() - datetime.strptime(latest, "%Y-%m-%d").date()).days > 1
+            except ValueError:
+                pass
+        if stale:
+            alerts.append(f"장부 백업이 밀렸습니다 (최근 {latest or '없음'})")
+        lines.append(f"  장부 백업: 최근 {latest or '없음'} · {bk.get('count', 0)}일치 보관")
     pre = conn.get("preflight")
     if pre:
         lines.append(f"  장 전 점검: {'통과' if pre.get('ok') else '실패'} · {pre.get('message', '')}")

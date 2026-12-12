@@ -462,9 +462,11 @@ function botCard(b) {
         ${state}
         <span class="bot-meta">${escapeHtml(meta)}</span>
         ${b.buyPaused ? `<span class="tag tag-paper" title="새 매수를 내지 않습니다 · 익절 매도와 쿼터 대응은 계속">⏸ 매수 멈춤</span>` : ""}
+        ${b.stopAfterCycle ? `<span class="tag tag-paper" title="매수 · 익절은 평소대로 · 전량 매도로 사이클이 끝나면 새 사이클을 시작하지 않습니다">🏁 사이클 끝나면 멈춤</span>` : ""}
       </div>
       <div class="inline">
         ${b.strategyType === "raoer_infinite" && b.isRunning ? `<button class="btn btn-ghost btn-sm" data-pause="${b.botId}" data-paused="${b.buyPaused ? 1 : 0}">${b.buyPaused ? "▶ 매수 재개" : "⏸ 매수 멈춤"}</button>` : ""}
+        ${b.strategyType === "raoer_infinite" && b.isRunning && !b.buyPaused ? `<button class="btn btn-ghost btn-sm" data-cycle-stop="${b.botId}" data-on="${b.stopAfterCycle ? 1 : 0}">${b.stopAfterCycle ? "🏁 멈춤 예약 취소" : "🏁 사이클 끝나면 멈춤"}</button>` : ""}
         ${b.strategyType === "raoer_infinite" ? `<button class="btn btn-ghost btn-sm" data-settings="${b.botId}">설정</button>` : ""}
         ${b.isRunning ? `<button class="btn btn-ghost btn-sm" data-stop="${b.botId}">정지</button>` : ""}
         <button class="btn btn-ghost btn-sm" data-del="${b.botId}">삭제</button>
@@ -559,6 +561,8 @@ function bindBotList(list, byId) {
     el.onclick = () => reconcileBot(byId[el.dataset.reconcile] || {}));
   list.querySelectorAll("[data-pause]").forEach(el =>
     el.onclick = () => togglePause(byId[el.dataset.pause] || {}, el.dataset.paused !== "1"));
+  list.querySelectorAll("[data-cycle-stop]").forEach(el =>
+    el.onclick = () => toggleCycleStop(byId[el.dataset.cycleStop] || {}, el.dataset.on !== "1"));
   list.querySelectorAll("[data-settings]").forEach(el =>
     el.onclick = () => openSettings(byId[el.dataset.settings] || {}));
   list.querySelectorAll("[data-stop]").forEach(el =>
@@ -736,6 +740,21 @@ async function togglePause(b, pause) {
   try {
     await api("/api/bot/pause_buy", { method: "POST", headers: { "Content-Type": "application/json" },
                                       body: JSON.stringify({ botId: b.botId, paused: pause }) });
+    await loadBots();
+  } catch (e) { alert(e.message); }
+}
+
+async function toggleCycleStop(b, on) {
+  const holding = Number(b.units || 0) > 0;
+  const msg = on
+    ? (holding
+        ? `${b.coin} — 이번 사이클이 끝나면 멈출까요?\n\n· 지금 사이클(${b.turn || 0}회차)은 매수 · 익절 모두 평소대로 갑니다.\n· 전량 매도로 사이클이 끝나는 순간 '매수 멈춤' 으로 바뀌어 새 1회차를 내지 않습니다.\n· 그 뒤 '매수 재개' 로 다시 돌리거나 봇을 정지하면 됩니다.`
+        : `${b.coin} — 지금 들고 있는 주식이 없어 사이클이 이미 끝난 상태입니다.\n바로 '매수 멈춤' 으로 바꿔 새 사이클을 시작하지 않을까요? (오늘 걸린 첫 매수 LOC 는 취소할 수 있으면 취소합니다)`)
+    : `${b.coin} — '사이클 끝나면 멈춤' 예약을 취소할까요? 사이클이 끝나면 평소처럼 새 사이클을 시작합니다.`;
+  if (!confirm(msg)) return;
+  try {
+    await api("/api/bot/stop_after_cycle", { method: "POST", headers: { "Content-Type": "application/json" },
+                                             body: JSON.stringify({ botId: b.botId, on }) });
     await loadBots();
   } catch (e) { alert(e.message); }
 }
