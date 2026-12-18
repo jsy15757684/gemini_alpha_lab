@@ -115,6 +115,11 @@ class LiquidationFailed(Exception):
     pass
 
 
+# 미체결 · 일부 체결 금액을 다음 회차로 넘기지 않는 규칙 (2026-12-19~). 이 표시가 없는 옛 스냅샷의
+# 반반 LOC 봇은 복원 때 쌓인 이월을 한 번 정리한다. 1주 값에 못 미치는 소액 예산의 이월은 그대로 둔다.
+CARRY_RULE = "no_unfilled_carry"
+
+
 class TradingBot:
     def __init__(self, bot_id: str, coin: str, interval: str, mode: str,
                  capital_krw: float, params: StrategyParams,
@@ -1794,12 +1799,14 @@ class TradingBot:
             self._persist()
             return
         if filled < 1:
-            self.budget_carryover = min(self.cash, budget) + self.budget_carryover
+            # 이월하지 않는다 (2026-12-19 사용자 결정). 못 산 날은 회차를 세지 않고 넘어가며,
+            # 다음 거래일에도 1회분만 낸다 — 엑셀 방식과 같다. 예전에는 회차 몫을 통째로 이월해
+            # 미체결이 이어지면 다음 주문이 2배 · 3배로 커졌다 (SOXL 12/17 3주 → 12/18 7주 → 9주 예정).
             self.last_decision = (
                 f"LOC 미체결 (종가가 상한 위) · 회차 유지 "
                 f"{self.pos.turn}/{self.params.splitCount}")
             self.log("INFO", f"[LOC 정산] {legs} 미체결 — 종가가 상한을 넘었습니다. "
-                             f"회차를 소진하지 않고 ${self.budget_carryover:,.2f} 를 이월합니다.")
+                             f"회차를 소진하지 않고, 이월 없이 다음 거래일에 1회분을 다시 냅니다.")
             self._persist()
             return
 
@@ -1832,10 +1839,9 @@ class TradingBot:
         if not (excel and split_only):
             self.pos.turn += 1
         self.pos.totalInvested += invest
-        if excel:
-            self.budget_carryover = 0.0           # 엑셀은 1회분할금이 고정이라 남은 돈을 넘기지 않는다
-        else:
-            self.budget_carryover = max(0.0, min(self.cash, budget) + self.budget_carryover - spent)
+        # 남은 돈을 다음 회차로 넘기지 않는다 — 엑셀은 처음부터, 반반은 2026-12-19 부터.
+        # 쓰지 않은 돈은 봇 현금에 그대로 있다.
+        self.budget_carryover = 0.0
         self.cash = max(0.0, self.cash - spent)
 
         reason = ripe[0].get("reason") or "LOC 체결"
@@ -2304,6 +2310,7 @@ class TradingBot:
             "params": self.params.to_dict(),
             "cash": self.cash,
             "budgetCarryover": round(self.budget_carryover, 2),
+            "carryRule": CARRY_RULE,
             "pendingOrders": list(self.pending_orders),
             "sellOrder": dict(self.sell_order) if self.sell_order else None,
             "sellSession": self.sell_session,
@@ -2339,6 +2346,12 @@ class TradingBot:
                   namuh_account=namuh_account)
         bot.cash = float(d.get("cash", d["initialKrw"]))
         bot.budget_carryover = float(d.get("budgetCarryover", 0.0))
+        if (d.get("carryRule") != CARRY_RULE and bot.broker == "namuh"
+                and bot.params.locMode == "half_half" and bot.budget_carryover > 0):
+            old = bot.budget_carryover
+            bot.budget_carryover = 0.0
+            bot.log("INFO", f"미체결 이월 규칙이 '이월 없음' 으로 바뀌어 쌓인 이월 ${old:,.2f} 를 정리합니다 "
+                            f"(돈은 봇 현금에 그대로 있습니다 · 다음 매수는 1회분).")
         bot.seed_krw = float(d["seedKrw"]) if d.get("seedKrw") else None
         # 취소 API 가 없어 봇이 꺼져도 주문은 거래소에 살아 있다.
         # 이 두 줄을 빼먹으면 재시작 뒤 같은 세션에 주문을 또 내고,
