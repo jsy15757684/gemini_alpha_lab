@@ -55,6 +55,8 @@ SEEN = []
 def post(url, **kw):
     inp = (kw.get("json") or {}).get("Input_0", {})
     if url.endswith("/inquiry/v1/unexecuted"):
+        if inp.get("sby_dit_cd") not in ("0", "1", "2"):      # 2026-12-21 부터 옛 이름(oss_sby_dit_cd)은 거부된다
+            return _Resp(400, {"rsp_cd": "IGW40099", "rsp_msg": "sby_dit_cd 항목을 입력하세요"})
         SEEN.append(inp.get("orr_dt"))
         return _Resp(200, {"rsp_cd": "00000", "Output_0": EXEC.get(inp.get("orr_dt"), [])})
     if url.endswith("/order/v1/buy") or url.endswith("/order/v1/sell"):

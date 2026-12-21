@@ -40,6 +40,7 @@ class FakeAcct:
 
     def __init__(self, qty=5.0):
         self.qty, self.calls, self.fills, self.sell_err, self.cancel_err = qty, [], {}, None, None
+        self.fill_err = None
 
     def market_sell(self, sym, units, order_type="", limit_price=0.0, await_fill=True, **k):
         self.calls.append(("sell", int(units), order_type, limit_price, await_fill))
@@ -55,6 +56,8 @@ class FakeAcct:
         return {"orderId": "B", "units": 0.0}
 
     def order_fill(self, oid):
+        if self.fill_err:
+            raise self.fill_err
         return self.fills.get(str(oid))
 
     def cancel_order(self, oid, sym, qty=0.0):
@@ -131,6 +134,47 @@ WIN.update(sessionDate="2026-10-15")
 tick(b2)
 check("체결내역에서 못 찾으면 계좌 수량으로 정산한다 (지정가로 적음)", b2.pos.units == 4.0 and b2.sell_order is None, f"{b2.pos.units:g}주")
 WIN.update(sessionDate="2026-10-13")
+
+print("── 체결내역 조회가 거부될 때 (2026-12-21 IGW40099) ──")
+
+
+def broken(qty=5.0):
+    WIN.update(sessionDate="2026-10-13", pastClose=False, **{"in": True})
+    f = FakeAcct(qty)
+    x = bot(f)
+    tick(x)
+    f.fill_err = NamuhError("주문체결내역 조회 실패 (IGW40099)")
+    return f, x
+
+
+f, x = broken()
+tick(x)
+check("안 팔렸으면 그대로 기다린다", x.pos.units == 5.0 and x.sell_order, "")
+x.last_price, f.qty = 89.0, 0.0
+x.pending_orders = [{"orderId": "L1", "leg": "평단", "units": 1, "limit": 80.81, "session": "2026-10-13"}]
+tick(x)
+check("지정가에 닿고 계좌에서 사라졌으면 익절로 적고 매수 LOC 를 거둔다",
+      not x.pos.open and x.sell_order is None and ("cancel", "L1") in f.calls
+      and abs(x.realized_pnl - (5 * 88.89 - 404.05)) < 1e-6, f"실현 {x.realized_pnl:+.2f}")
+f, x = broken(15.0)                                        # 10주는 직접 산 것
+x.last_price, f.qty = 89.0, 10.0
+tick(x)
+check("직접 산 주식이 섞여 있어도 봇 몫 5주가 팔린 것을 안다", not x.pos.open, f"{x.pos.units:g}주")
+f, x = broken(15.0)
+f.qty = 10.0
+tick(x)
+check("지정가에 닿은 적이 없으면 직접 판 것으로 보고 익절로 적지 않는다", x.pos.units == 5.0 and x.sell_order, "")
+f, x = broken()
+x.last_price, f.qty = 89.0, 3.0
+tick(x)
+check("장중 일부만 줄었으면 단정하지 않는다", x.pos.units == 5.0 and x.sell_order, "")
+WIN.update(pastClose=True, **{"in": False})
+tick(x)
+check("마감 직후에는 다시 조회하며 기다린다", x.pos.units == 5.0 and x.sell_order, "")
+x.sell_order["failAt"] -= trader.SETTLE_RETRY_SEC + 1
+tick(x)
+check("끝내 못 읽으면 계좌에서 줄어든 2주만 적고 주문을 정리한다", x.pos.units == 3.0 and x.sell_order is None, f"{x.pos.units:g}주")
+WIN.update(sessionDate="2026-10-13", pastClose=False, **{"in": True})
 
 print("── 다른 매도 · 정지와 겹칠 때 ──")
 fc = FakeAcct()

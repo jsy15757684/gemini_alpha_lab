@@ -20,6 +20,7 @@ def check(name, cond, extra=""):
 def reset():
     w._S.update(okAt=0.0, failAt=0.0, failMsg="", authFailAt=0.0, authMsg="",
                 fallbackAt=0.0, fallbackMsg="", recoverAt=0.0, recoverMsg="")
+    w._EP.clear()
     w._PRE.update(sessionDate=None, at=0.0, ok=None, message="", tries=0, manual=False)
 
 
@@ -45,7 +46,10 @@ check("토큰 남은 시간", abs((w.status()["tokenHours"] or 0) - 5.0) < 0.2)
 # ── 장 전 점검 ──
 class Acc:
     configured = True
-    def __init__(self, err=None): self.err, self.calls = err, 0
+    def __init__(self, err=None, fill_err=None): self.err, self.fill_err, self.calls = err, fill_err, 0
+    def order_statuses(self, ids):
+        if self.fill_err: raise namuh.NamuhError(self.fill_err)
+        return {}
     def get_balance(self, fresh=False):
         self.calls += 1
         if self.err: raise namuh.NamuhError(self.err)
@@ -62,6 +66,8 @@ check("점검 실패", r["ok"] is False and r["tries"] == 1)
 check("점검 실패 → 배지 bad", w.status()["state"] == "bad" and "장 전" in w.status()["label"])
 r = w.run_preflight(Acc("x"))
 check("재시도 횟수", r["tries"] == 2)
+r = w.run_preflight(Acc(fill_err="주문체결내역 조회 실패 (IGW40099)"))
+check("잔고는 돼도 체결내역이 거부되면 점검 실패", r["ok"] is False and "IGW40099" in r["message"], r)
 a = Acc()
 w._PRE["at"] = time.time()
 r = w.run_preflight(a, manual=True)
@@ -104,6 +110,23 @@ check("성공 호출 → okAt", w._S["okAt"] > 0)
 namuh.requests.post = lambda url, **kw: R(500, {})
 namuh._nh_post("https://x/balance", read=True, auth=acc, json={})
 check("HTTP 500 → 통신 실패", w._S["failAt"] > 0 and "500" in w._S["failMsg"])
+
+
+# ── 12/21: 체결내역만 계속 거부되고 잔고 · 시세는 성공했다 ──
+reset()
+bad = {"rsp_cd": "IGW40099", "rsp_msg": "sby_dit_cd 항목을 입력하세요 12345678901"}
+namuh.requests.post = lambda url, **kw: R(400, bad) if url.endswith("unexecuted") else R(200, {})
+def call(ep): namuh._nh_post(f"https://x/{ep}", read=True, auth=acc, json={})
+call("unexecuted"); time.sleep(0.01); call("balance")
+s = w.status()
+check("잔고가 성공해도 체결내역 실패는 남는다 (노랑)", s["state"] == "warn" and "체결내역" in s["label"], s)
+call("unexecuted"); call("unexecuted"); time.sleep(0.01); call("current")
+s = w.status()
+check("연달아 3번이면 빨강 · 사유가 보인다", s["state"] == "bad" and "IGW40099" in s["broken"][0]["message"], s)
+check("사유 속 계좌번호는 가린다", "12345678901" not in json.dumps(s, ensure_ascii=False))
+namuh.requests.post = lambda url, **kw: R(200, {})
+call("unexecuted")
+check("체결내역이 다시 되면 초록", w.status()["state"] == "ok" and not w.status()["broken"], w.status())
 
 
 def boom(url, **kw): raise ConnectionError("down")

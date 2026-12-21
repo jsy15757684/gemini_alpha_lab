@@ -6,6 +6,7 @@
 """
 
 import os
+import re
 import time
 import json
 import logging
@@ -328,6 +329,19 @@ def _is_bad_token(res) -> bool:
         return False
 
 
+def _ep(url: str) -> str:
+    return url.rsplit("/", 1)[-1]
+
+
+def _rsp_note(res) -> str:
+    """거부 사유 (코드 · 문구). 배지에 보이므로 긴 숫자(계좌번호 등)는 가린다."""
+    try:
+        d = res.json() or {}
+        return re.sub(r"\d{8,}", "…", f" · {d.get('rsp_cd') or ''} {d.get('rsp_msg') or ''}".rstrip(" ·"))
+    except Exception:
+        return ""
+
+
 def _nh_post(url: str, *, read: bool, auth: "Optional[NamuhAccount]" = None, **kwargs):
     """NH 로 가는 모든 POST. read=False(주문)는 한 번만 보낸다.
 
@@ -352,7 +366,7 @@ def _nh_post(url: str, *, read: bool, auth: "Optional[NamuhAccount]" = None, **k
             res = requests.post(url, **kwargs)
         except Exception as e:
             if auth is not None:
-                nh_watch.mark_fail(f"통신 오류: {type(e).__name__}")
+                nh_watch.mark_fail(f"통신 오류: {type(e).__name__}", ep=_ep(url))
             raise
         if auth is not None and _is_bad_token(res):
             if not token_retried:
@@ -364,9 +378,9 @@ def _nh_post(url: str, *, read: bool, auth: "Optional[NamuhAccount]" = None, **k
             return res
         if auth is not None:
             if res.status_code == 200 and not _is_rate_limited(res):
-                nh_watch.mark_ok()
+                nh_watch.mark_ok(ep=_ep(url))
             elif res.status_code != 200:
-                nh_watch.mark_fail(f"HTTP {res.status_code} · {url.rsplit('/', 1)[-1]}")
+                nh_watch.mark_fail(f"HTTP {res.status_code} · {_ep(url)}{_rsp_note(res)}", ep=_ep(url))
         if read and attempt < tries - 1 and _is_rate_limited(res):
             back = _NH_BACKOFF_SEC * (attempt + 1)
             logger.warning(f"나무증권 호출 한도 초과 — {back:.0f}초 뒤 다시 조회합니다 "
@@ -963,6 +977,7 @@ class NamuhAccount:
     def order_statuses(self, order_ids: List[Any]) -> Dict[int, Dict[str, Any]]:
         """주문번호 여러 개의 체결 · 취소 상태를 날짜당 한 번의 조회로 본다 (order_fill 과 같은 형식).
 
+        매매구분 칸은 sby_dit_cd 다 (2026-12-21 부터 옛 이름 oss_sby_dit_cd 는 IGW40099 로 거부된다).
         봇 주문이 앱에서 취소됐는지 장중에 몇 분마다 살피는 데 쓴다 — 주문마다 조회하면
         호출 한도(429)를 금방 태운다. 목록에 없는 주문번호는 결과에 넣지 않는다.
         """
@@ -978,7 +993,7 @@ class NamuhAccount:
             return found
         for dt in self._order_dates():
             res = _nh_post(f"{trade_base_url()}/gbstock/inquiry/v1/unexecuted", read=True, auth=self,
-                           json={"Input_0": {"orr_dt": dt, "act_no": self.account_no, "oss_sby_dit_cd": "0",
+                           json={"Input_0": {"orr_dt": dt, "act_no": self.account_no, "sby_dit_cd": "0",
                                              "sot_dit": "1", "ost_cns_dit": "0"}}, timeout=10)
             try:
                 body = res.json()

@@ -137,6 +137,15 @@ check("익절 전이면 사이클 0 · 회차 2", r2["cycles"] == 0 and r2["endT
 fall = [day(i, 100 - i, 100 - i, 99 - i, 99.5 - i) for i in range(1, 29)]
 r3 = raoer_sim.simulate(fall, {**cfg, "splitCount": 5}, 4000.0)
 check("5분할을 다 쓰면 쿼터 매도", r3["quarters"] >= 1 and r3["maxDrawdownPct"] > 0, f"{r3}")
+miss = [day(1, 50, 50, 50, 50)] + [day(i, 60, 60, 60, 60) for i in range(2, 12)] + [day(12, 50, 50, 50, 50)]
+r4 = raoer_sim.simulate(miss, {**cfg, "targetProfitPct": 90}, 2400.0)     # 1회분 $60 · 못 산 날 10일
+r5 = raoer_sim.simulate([miss[0], miss[-1]], {**cfg, "targetProfitPct": 90}, 2400.0)
+check("시뮬레이션도 못 산 날의 회차 몫을 쌓지 않는다 (실제 봇과 같게)", r4["endTurn"] == r5["endTurn"] == 2
+      and r4["returnPct"] == r5["returnPct"], f"{r4} / {r5}")
+fallmiss = miss + [day(13, 25, 25, 25, 25)]
+a5 = raoer_sim.simulate([miss[0], miss[-1], fallmiss[-1]], {**cfg, "targetProfitPct": 90}, 2400.0)
+a4 = raoer_sim.simulate(fallmiss, {**cfg, "targetProfitPct": 90}, 2400.0)
+check("… 못 산 날이 있어도 같은 수량이라 하락 때 손실도 같다", a4["returnPct"] == a5["returnPct"], f"{a4} / {a5}")
 long = [day(1 + (i % 28), 100, 101, 99, 100) for i in range(300)]
 c = raoer_sim.compare("TQQQ", {"base": cfg, "alt": {**cfg, "raoerVersion": "v4"}}, 4000.0, years=1, bars=long)
 check("시작일을 옮긴 1년 구간들로 두 설정을 요약", set(c["results"]) == {"base", "alt"}

@@ -115,7 +115,8 @@ class LiquidationFailed(Exception):
     pass
 
 
-# 미체결 · 일부 체결 금액을 다음 회차로 넘기지 않는 규칙 (2026-12-19~). 이 표시가 없는 옛 스냅샷의
+# 못 산 날의 회차 몫은 넘기지 않는 규칙 (2026-12-19~). 산 날 1주 단위로 사고 남은 잔돈만 최대 1주 값까지
+# 넘긴다 (2026-12-22~ — 안 그러면 1회분 $100 으로 $54 짜리 1주만 사고 나머지를 영영 안 쓴다). 이 표시가 없는 옛 스냅샷의
 # 반반 LOC 봇은 복원 때 쌓인 이월을 한 번 정리한다. 1주 값에 못 미치는 소액 예산의 이월은 그대로 둔다.
 CARRY_RULE = "no_unfilled_carry"
 
@@ -862,7 +863,8 @@ class TradingBot:
         """이번 세션에 낼 LOC 주문들을 계산한다. 주문은 내지 않는다."""
         fee = self.params.feePct / 100.0
         cost_per_share = price * (1 + fee)
-        total_budget = min(self.cash, chunk_budget) + self.budget_carryover
+        # 이월금도 봇 현금의 일부다 — 합이 현금을 넘으면 봇 몫이 아닌 계좌 돈으로 사게 된다
+        total_budget = min(self.cash, min(self.cash, chunk_budget) + self.budget_carryover)
         if cost_per_share <= 0:
             return []
 
@@ -1240,7 +1242,8 @@ class TradingBot:
         so = self.sell_order
         if so:
             over = so.get("session") != win["sessionDate"] or bool(win.get("pastClose"))
-            if not over and now < self._sell_check_at:
+            so["high"] = max(float(so.get("high") or 0.0), float(self.last_price or 0.0))
+            if (not over or so.get("failAt")) and now < self._sell_check_at:
                 return
             near = (self.last_price or 0.0) >= float(so.get("limit") or 0.0) * 0.995
             self._sell_check_at = now + (SELL_CHECK_NEAR_SEC if near else SELL_CHECK_FAR_SEC)
@@ -1300,8 +1303,10 @@ class TradingBot:
                 return
             finally:
                 self._fills = []
+            # acctBefore · ledgerAt: 체결내역을 못 읽을 때 계좌 수량이 얼마나 줄었는지로 확인하는 기준
             self.sell_order = {"orderId": res.get("orderId"), "units": float(units), "limit": limit,
-                               "session": win["sessionDate"], "booked": 0.0}
+                               "session": win["sessionDate"], "booked": 0.0,
+                               "acctBefore": held, "ledgerAt": float(self.pos.units)}
             self._sell_check_at = now + SELL_CHECK_NEAR_SEC
             self.log("ORDER", f"지정가 매도 접수 평단 ${self.pos.entryPrice:,.2f} × {1 + tp / 100.0:g} "
                               f"= ${limit:,.2f} × {units}주 (주문번호 {res.get('orderId')}) — 오늘 장 동안 유효")
@@ -1384,8 +1389,16 @@ class TradingBot:
         try:
             f = self.namuh_account.order_fill(so["orderId"])
         except Exception as e:
-            self.log("WARNING", f"지정가 매도 체결 조회 실패 (주문번호 {so['orderId']}): {e}")
-            return
+            first = not so.get("failAt")
+            so.setdefault("failAt", time.time())
+            if first:
+                self.log("WARNING", f"지정가 매도 체결 조회 실패 (주문번호 {so['orderId']}) — "
+                                    f"읽힐 때까지 계좌 수량으로 지켜봅니다: {e}")
+            f = self._sell_fill_by_account(so, final)
+            if f is None:
+                return
+        else:
+            so.pop("failAt", None)
         if f is None:
             if not final:
                 return
@@ -1395,7 +1408,7 @@ class TradingBot:
             except Exception as e:
                 self.log("WARNING", f"지정가 매도 정리 보류 — 체결내역도 잔고도 읽지 못했습니다: {e}")
                 return
-            gap = max(0.0, min(so["units"] - so["booked"], self.pos.units - held))
+            gap = self._sold_by_account(so, held)
             f = {"qty": so["booked"] + gap, "price": so["limit"]}
             if gap >= 1:
                 self.log("WARNING", f"지정가 매도 {so['orderId']} 를 체결내역에서 찾지 못해 계좌 수량으로 정산합니다 "
@@ -1444,6 +1457,49 @@ class TradingBot:
                     pass
             self.sell_order = None
         self._persist()
+
+    def _sold_by_account(self, so: Dict[str, Any], held: float) -> float:
+        """체결내역 없이 계좌 수량으로 본, 이 매도 주문이 (아직 안 적은 만큼) 더 판 주수.
+
+        계좌에 직접 산 주식이 섞여 있으면 '장부 − 계좌' 로는 안 보인다. 그때는 주문을 낼 때의 계좌 수량에서
+        줄어든 만큼으로 보되, 시세가 지정가에 닿은 적이 있을 때만 믿는다 (직접 산 몫을 판 것일 수 있다).
+        """
+        gap = self.pos.units - held
+        before = so.get("acctBefore")
+        if before is not None and float(so.get("high") or 0.0) >= float(so["limit"]):
+            gap = max(gap, float(before) + self.pos.units - float(so.get("ledgerAt") or 0.0) - held)
+        return max(0.0, min(float(so["units"]) - float(so.get("booked") or 0.0), gap))
+
+    def _sell_fill_by_account(self, so: Dict[str, Any], final: bool) -> Optional[Dict[str, Any]]:
+        """체결내역 조회가 실패할 때의 대체 확인. 아직 단정할 수 없으면 None.
+
+        장중: 시세가 지정가에 닿았고 남은 수량이 계좌에서 모두 사라졌을 때만 익절로 적는다.
+        마감 뒤: SETTLE_RETRY_SEC 동안 다시 조회해 보고, 매수 LOC 정산까지 끝난 뒤 계좌 수량으로 정리한다.
+        """
+        if final:
+            if time.time() - float(so["failAt"]) < SETTLE_RETRY_SEC or self._ripe_loc():
+                return None
+        elif float(so.get("high") or 0.0) < float(so["limit"]):
+            return None
+        try:
+            held = float(self.namuh_account.held_qty(self.coin))
+        except Exception as e:
+            self.log("WARNING", f"지정가 매도 확인 보류 — 체결내역도 잔고도 읽지 못했습니다: {e}")
+            return None
+        booked = float(so.get("booked") or 0.0)
+        gap = self._sold_by_account(so, held)
+        if not final and gap < float(so["units"]) - booked - 1e-9:
+            return None
+        if gap >= 1:
+            self.log("WARNING", f"지정가 매도 {so['orderId']} 의 체결내역을 읽지 못해 계좌 수량으로 적습니다 "
+                                f"({gap:g}주 · 지정가 ${so['limit']:,.2f}). 나무증권 체결내역과 맞는지 확인하세요.")
+        return {"qty": booked + gap, "price": so["limit"]}
+
+    def _ripe_loc(self) -> bool:
+        """마감이 지났는데 아직 정산하지 않은 매수 LOC 가 있는가."""
+        from services import market_schedule as ms
+        win = ms.loc_window()
+        return any(o.get("session") != win["sessionDate"] or win.get("pastClose") for o in self.pending_orders)
 
     def _withdraw_sell_order(self, why: str) -> bool:
         """걸어 둔 지정가 매도를 취소하고, 그 사이 체결된 것은 장부에 적는다. 주문이 사라졌으면 True."""
@@ -1799,14 +1855,14 @@ class TradingBot:
             self._persist()
             return
         if filled < 1:
-            # 이월하지 않는다 (2026-12-19 사용자 결정). 못 산 날은 회차를 세지 않고 넘어가며,
+            # 회차 몫을 이월하지 않는다 (2026-12-19 사용자 결정 · 전에 산 날의 잔돈은 그대로 남는다). 못 산 날은 회차를 세지 않고 넘어가며,
             # 다음 거래일에도 1회분만 낸다 — 엑셀 방식과 같다. 예전에는 회차 몫을 통째로 이월해
             # 미체결이 이어지면 다음 주문이 2배 · 3배로 커졌다 (SOXL 12/17 3주 → 12/18 7주 → 9주 예정).
             self.last_decision = (
                 f"LOC 미체결 (종가가 상한 위) · 회차 유지 "
                 f"{self.pos.turn}/{self.params.splitCount}")
             self.log("INFO", f"[LOC 정산] {legs} 미체결 — 종가가 상한을 넘었습니다. "
-                             f"회차를 소진하지 않고, 이월 없이 다음 거래일에 1회분을 다시 냅니다.")
+                             f"회차를 소진하지 않고, 이날 몫은 이월 없이 다음 거래일에 1회분을 다시 냅니다.")
             self._persist()
             return
 
@@ -1839,9 +1895,12 @@ class TradingBot:
         if not (excel and split_only):
             self.pos.turn += 1
         self.pos.totalInvested += invest
-        # 남은 돈을 다음 회차로 넘기지 않는다 — 엑셀은 처음부터, 반반은 2026-12-19 부터.
-        # 쓰지 않은 돈은 봇 현금에 그대로 있다.
-        self.budget_carryover = 0.0
+        if excel:
+            self.budget_carryover = 0.0           # 엑셀은 1회분할금이 고정이라 남은 돈을 넘기지 않는다
+        else:
+            # 산 날의 잔돈만, 1주 값까지만 넘긴다 (2026-12-22 사용자 결정)
+            left = min(self.cash, budget) + self.budget_carryover - spent
+            self.budget_carryover = max(0.0, min(left, fill_price))
         self.cash = max(0.0, self.cash - spent)
 
         reason = ripe[0].get("reason") or "LOC 체결"
@@ -2350,7 +2409,7 @@ class TradingBot:
                 and bot.params.locMode == "half_half" and bot.budget_carryover > 0):
             old = bot.budget_carryover
             bot.budget_carryover = 0.0
-            bot.log("INFO", f"미체결 이월 규칙이 '이월 없음' 으로 바뀌어 쌓인 이월 ${old:,.2f} 를 정리합니다 "
+            bot.log("INFO", f"미체결 이월 규칙이 '미체결 몫은 이월 없음' 으로 바뀌어 쌓인 이월 ${old:,.2f} 를 정리합니다 "
                             f"(돈은 봇 현금에 그대로 있습니다 · 다음 매수는 1회분).")
         bot.seed_krw = float(d["seedKrw"]) if d.get("seedKrw") else None
         # 취소 API 가 없어 봇이 꺼져도 주문은 거래소에 살아 있다.

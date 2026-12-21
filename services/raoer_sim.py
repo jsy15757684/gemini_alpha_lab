@@ -4,7 +4,8 @@
   · 익절: 장 시작 때 평단 × (1+목표%) 지정가 매도를 건다 — 그날 고가가 닿으면 체결 (시가가 위면 시가)
           익절한 날은 새 첫 매수를 내지 않는다
   · 매수: 시가 기준으로 LOC 다리(1회차 시가×1.05 / 전반전 평단 · 평단+5% / 후반전 평단)를 계산하고
-          종가가 상한 이하인 다리만 종가에 체결. 하나라도 붙으면 회차 +1, 못 붙으면 예산 이월
+          종가가 상한 이하인 다리만 종가에 체결. 하나라도 붙으면 회차 +1
+  · 이월: 산 날 1주 단위로 사고 남은 잔돈만, 1주 값까지 넘긴다. 못 산 날의 회차 몫은 넘기지 않는다
   · 매수금: V1 = 운용자본 ÷ 분할 · V4 = (현금 − 이월) ÷ 남은 회차, 매크로 기어 배수 · 1회 상한 · V4 최소 몫 보존
   · 매크로 기어: 그 전날 QQQ 200일선 · VIX 로 국면 판정 (목표 · 배수)
   · 40회 소진: 종가에 쿼터 매도, 회차를 분할×쿼터% 만큼 되돌림
@@ -148,10 +149,10 @@ def simulate(bars: List[Dict[str, Any]], params: Dict[str, Any], capital: float,
                 avg = (units * avg + got * b["close"]) / (units + got)
                 units += got
                 turn += 1
-                carry = max(0.0, min(cash, chunk) + carry - spent)
+                carry = max(0.0, min(min(cash, chunk) + carry - spent, b["close"]))
                 cash -= spent
-            elif legs:
-                carry = min(cash, min(cash, chunk) + carry)
+            elif not legs:
+                carry = min(cash, min(cash, chunk) + carry)      # 1주 값에 못 미치면 모일 때까지 넘긴다
         eq = cash + units * b["close"]
         peak = max(peak, eq)
         mdd = max(mdd, (peak - eq) / peak * 100.0 if peak > 0 else 0.0)

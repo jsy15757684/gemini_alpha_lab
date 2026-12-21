@@ -1982,7 +1982,9 @@ function renderConnDlg() {
   if (c) {
     const th = c.tokenHours;
     const pre = c.preflight;
-    html += row("마지막 정상 호출", agoText(c.lastOkAgo))
+    html += (c.broken || []).map((x) => row(`⛔ ${escapeHtml(x.name)}`,
+        `연속 ${x.fails}번 실패 · ${ev(x)}`)).join("")
+      + row("마지막 정상 호출", agoText(c.lastOkAgo))
       + row("토큰", th == null ? "-" : `${Number(th).toFixed(1)}시간 남음${th < 1 ? " (곧 자동 갱신)" : ""}`)
       + row("인증 실패", ev(c.lastAuthFail))
       + row("공개 시세 대체", ev(c.lastFallback))
@@ -2008,13 +2010,13 @@ function openConnDlg() {
 async function runPreflightNow() {
   const btn = $("connCheck");
   btn.disabled = true;
-  setAlert($("connMsg"), "점검 중… (잔고 조회 1건 · 주문 없음)", "warn");
+  setAlert($("connMsg"), "점검 중… (잔고 · 체결내역 조회 · 주문 없음)", "warn");
   try {
     lastNamuhConn = await api("/api/namuh/preflight", { method: "POST" });
     lastNamuhConnErr = "";
     const pre = lastNamuhConn.preflight;
     const ok = !!(pre && pre.ok);
-    setAlert($("connMsg"), ok ? "통과 — 인증 · 주문 경로 정상" : `실패 — ${pre ? pre.message : ""}`, ok ? "ok" : "error");
+    setAlert($("connMsg"), ok ? "통과 — 인증 · 체결내역 조회 정상" : `실패 — ${pre ? pre.message : ""}`, ok ? "ok" : "error");
   } catch (e) {
     setAlert($("connMsg"), String(e.message || e), "error");
   } finally {

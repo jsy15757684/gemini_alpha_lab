@@ -3,6 +3,7 @@
 
 SOXL 새 봇 1회차가 12/17 · 12/18 연속 미체결되자 회차 몫이 통째로 이월돼 주문이
 3주 → 7주 → 9주(예정)로 커졌다. 이제 못 산 날은 그냥 넘어가고 다음 날도 1회분만 낸다.
+12/22 부터는 산 날 1주 단위로 사고 남은 잔돈만 1주 값까지 넘긴다.
 """
 import os
 import sys
@@ -84,8 +85,25 @@ b.pending_orders = [pending(2, 40.0, 150.0, 10.0, 40.0, "평단"),
                     pending(2, 42.0, 150.0, 10.0, 40.0, "평단+5%", "X2")]
 b._settle_pending_loc()
 check("1주만 체결 → 회차 +1", b.pos.turn == 5 and b.pos.units == 11.0, f"T={b.pos.turn} units={b.pos.units}")
-check("남은 돈 이월 0 (현금에 그대로)", b.budget_carryover == 0.0 and abs(b.cash - 5660.0) < 0.01,
+check("남은 $110 중 1주 값 $40 까지만 넘긴다 (현금은 그대로)", b.budget_carryover == 40.0 and abs(b.cash - 5660.0) < 0.01,
       f"carry={b.budget_carryover} cash={b.cash}")
+
+print("\n── 산 날의 잔돈만 이월 (2026-12-22) ──")
+b = bot(FakeAcct(qty=1.0, avg=54.0, fills={"X1": (1.0, 54.0)}))
+b.cash = 4000.0
+b.pending_orders = [pending(1, 57.0, 100.0)]
+b._settle_pending_loc()
+check("$100 으로 $54 1주 → 잔돈 $46 이월", b.budget_carryover == 46.0, b.budget_carryover)
+t = b._loc_targets(54.0, 100.0)
+check("다음 주문 $146 → 평단 1주 + 평단+5% 1주", [(x["leg"], x["units"]) for x in t] == [("평단", 1), ("평단+5%", 1)], t)
+b.pending_orders = [pending(1, 54.0, 100.0, 1.0, 54.0, "평단", "N1")]
+for _ in range(3):
+    b.pending_orders = [pending(1, 54.0, 100.0, 1.0, 54.0, "평단", "N1")]
+    b._settle_pending_loc()
+check("사흘 연속 미체결이어도 잔돈은 $46 그대로 (쌓이지 않는다)", b.budget_carryover == 46.0 and b.pos.turn == 1, b.budget_carryover)
+b.cash = 60.0
+t = b._loc_targets(30.0, 50.0)
+check("이월을 더해도 봇 현금을 넘겨 사지 않는다", sum(x["units"] for x in t) * 30.0 <= 60.0, t)
 
 print("\n── 옛 규칙으로 쌓인 이월 정리 ──")
 b = bot(FakeAcct())

@@ -747,7 +747,7 @@ def namuh_conn():
 
 @app.post("/api/namuh/preflight")
 def namuh_preflight():
-    """장 전 점검을 지금 한 번 (잔고 조회 1건 · 주문 없음 · 30초에 한 번)."""
+    """장 전 점검을 지금 한 번 (잔고 · 체결내역 조회 · 주문 없음 · 30초에 한 번)."""
     from services import nh_watch
     nh_watch.run_preflight(namuh_keystore.account, manual=True)
     return nh_watch.status(configured=namuh_keystore.account.configured)
